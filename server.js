@@ -60,56 +60,121 @@ app.post('/api/auth/register', (req, res) => {
 /* ---------------- partner self-registration ---------------- */
 // Public: a shop owner registers from the Partner app. Creates a business_partner
 // login + their business as 'pending'. Nothing goes public until an admin approves.
+const KERALA_DISTRICTS=['Thiruvananthapuram','Kollam','Pathanamthitta','Alappuzha','Kottayam','Idukki','Ernakulam','Thrissur','Palakkad','Malappuram','Kozhikode','Wayanad','Kannur','Kasaragod'];
+const SERVICE_CATEGORIES=[
+  ['Home Services','🏠',['Electrician','Plumber','Carpenter','Painter']],
+  ['Repair & Maintenance','🔧',['AC Repair','Fridge Repair','Mobile Repair']],
+  ['Beauty & Personal Care','💇',['Beautician','Makeup Artist','Barber']],
+  ['Health Services','🩺',['Nurse','Physiotherapist','Home Care']],
+  ['Education','📚',['Tutor','Home Tuition','Music Teacher']],
+  ['Vehicle Services','🚗',['Mechanic','Car Wash','Towing']],
+  ['Professional Services','💼',['Accountant','Lawyer','Consultant']],
+  ['Events & Functions','🎉',['Photographer','Caterer','Decorator']],
+  ['Cleaning Services','🧹',['Home Cleaning','Water Tank Cleaning']],
+  ['Construction','🏗️',['Mason','Contractor','Interior Designer']],
+  ['Transportation','🚚',['Taxi','Pickup','Goods Transport']],
+  ['Digital Services','💻',['Graphic Designer','Web Developer','Digital Marketing']],
+  ['Agriculture','🌱',['Gardener','Farm Worker','Agricultural Consultant']],
+  ['Personal & Other Services','🧵',['Tailor','Laundry','Pet Groomer','Other']],
+].map(([name,icon,subs])=>({name,icon,subs}));
+const WEEKDAYS=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 app.get('/api/partner/register/options', (_req, res) => {
   res.json({
-    categories: db.prepare("SELECT id,name,icon FROM categories WHERE active=1 AND kind='business' ORDER BY sort").all(),
+    categories: db.prepare("SELECT id,name,icon FROM categories WHERE active=1 AND kind='business' AND slug<>'services' ORDER BY sort").all(),
+    service_categories: SERVICE_CATEGORIES, districts: KERALA_DISTRICTS, weekdays: WEEKDAYS,
     areas: db.prepare('SELECT a.id, a.name, p.name panchayath FROM areas a LEFT JOIN panchayaths p ON p.id=a.panchayath_id ORDER BY a.name').all(),
     plans: db.prepare('SELECT id,name,price,period,tagline FROM subscription_plans ORDER BY sort').all(),
   });
 });
 app.post('/api/partner/register', (req, res) => {
   const b = req.body || {}; const s = (v, n=200) => String(v ?? '').trim().slice(0, n);
-  const name=s(b.name,80), email=s(b.email,120).toLowerCase(), phone=s(b.phone,20).replace(/\s+/g,''), password=String(b.password||'');
-  const biz=s(b.business_name,100), category_id=Number(b.category_id), area_id=Number(b.area_id);
-  const address=s(b.address,300), pincode=s(b.pincode,6), whatsapp=s(b.whatsapp,20).replace(/\s+/g,'')||phone;
-  if (!name||!email||!phone||!password) return res.status(400).json({ error:'Please fill in your name, email, phone and password.', step:0 });
-  if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error:'Please enter a valid email address.', step:0 });
-  if (!/^\+?\d{10,13}$/.test(phone)) return res.status(400).json({ error:'Please enter a valid 10-digit mobile number.', step:0 });
-  if (password.length < 6) return res.status(400).json({ error:'Password must be at least 6 characters.', step:0 });
-  if (!biz) return res.status(400).json({ error:'Please enter your shop / business name.', step:1 });
-  const cat = db.prepare("SELECT id,name,icon,color1,color2 FROM categories WHERE id=? AND kind='business'").get(category_id);
-  if (!cat) return res.status(400).json({ error:'Please choose a business category.', step:1 });
-  if (!db.prepare('SELECT id FROM areas WHERE id=?').get(area_id)) return res.status(400).json({ error:'Please choose your area.', step:2 });
-  if (!address) return res.status(400).json({ error:'Please enter your shop address.', step:2 });
-  if (pincode && !/^\d{6}$/.test(pincode)) return res.status(400).json({ error:'Pincode must be 6 digits.', step:2 });
-  const gstin=s(b.gstin,15).toUpperCase();
-  if (gstin && !/^[0-9A-Z]{15}$/.test(gstin)) return res.status(400).json({ error:'GSTIN should be 15 letters/numbers.', step:3 });
-  if (!b.agree) return res.status(400).json({ error:'Please accept the partner terms to continue.', step:4 });
-  if (db.prepare('SELECT id FROM users WHERE email=? OR phone=?').get(email, phone)) return res.status(409).json({ error:'An account already exists with this email or phone. Please sign in instead.', step:0 });
+  const ptype = b.partner_type==='service' ? 'service' : 'goods';
+  const phoneOk = (v) => /^\+?\d{10,13}$/.test(v);
+  const img = (v) => { v=String(v||''); return /^data:image\/(jpeg|png|webp);base64,/.test(v) && v.length < 1500000 ? v : null; };
   const toMin=(v,d)=>{ const m=/^(\d{1,2}):(\d{2})$/.exec(String(v||'')); return m ? Math.min(1439, Number(m[1])*60+Number(m[2])) : d; };
+  const yes=(v)=>v===true||v==='yes';
+  const district=s(b.district,40), localBody=s(b.local_body,120), localBodyType=['Panchayat','Municipality','Corporation'].includes(b.local_body_type)?b.local_body_type:'Panchayat';
+  const locality=s(b.locality,120), maps=s(b.maps_url,500), area_id=Number(b.area_id);
+  const password=String(b.password||''), email=s(b.email,120).toLowerCase();
+  const E=(error,step)=>res.status(400).json({ error, step });
+  let name, phone, whatsapp, biz, cat, subcategory, description, details, cover=null, logo=null;
+  if (ptype==='goods') {
+    biz=s(b.business_name,100); name=s(b.name,80); subcategory=s(b.subcategory,60); description=s(b.description,500);
+    if (!biz) return E('Please enter your shop name.',1);
+    cat = db.prepare("SELECT id,name,icon,color1,color2 FROM categories WHERE id=? AND kind='business'").get(Number(b.category_id));
+    if (!cat) return E('Please choose a shop category.',1);
+    if (!subcategory) return E('Please enter a shop subcategory.',1);
+    if (!name) return E('Please enter the shop owner name.',1);
+    const yr=Number(b.year_established); if (b.year_established && !(yr>=1900 && yr<=new Date().getFullYear())) return E('Please enter a valid year of establishment.',1);
+    const shopPhone=s(b.shop_phone,20).replace(/\s+/g,''); phone=s(b.phone,20).replace(/\s+/g,'');
+    whatsapp=s(b.whatsapp,20).replace(/\s+/g,'')||phone;
+    if (!phoneOk(shopPhone)) return E('Please enter a valid shop mobile number.',2);
+    if (!phoneOk(phone)) return E('Please enter a valid owner mobile number.',2);
+    if (!phoneOk(whatsapp)) return E('Please enter a valid WhatsApp number.',2);
+    if (!/^\S+@\S+\.\S+$/.test(email)) return E('Please enter a valid email address.',2);
+    if (password.length < 6) return E('Password must be at least 6 characters.',2);
+    if (!district||!localBody||!locality||!s(b.address)||!maps||!s(b.landmark)) return E('Please complete all shop location fields.',3);
+    if (!s(b.open_time)||!s(b.close_time)) return E('Please set opening and closing time.',4);
+    cover=img(b.front_photo); const inside=img(b.inside_photo); logo=img(b.logo);
+    if (!cover||!inside) return E('Please add the shop front and inside photos.',5);
+    const gstin=s(b.gstin,15).toUpperCase(); if (gstin && !/^[0-9A-Z]{15}$/.test(gstin)) return E('GSTIN should be 15 letters/numbers.',6);
+    details={ year_established: yr||null, shop_phone: shopPhone, owner_phone: phone, weekly_holiday: s(b.weekly_holiday,20)||'None', inside_photo: inside };
+  } else {
+    biz=s(b.business_name,100); name=s(b.name,80); description=s(b.description,500);
+    const sc=SERVICE_CATEGORIES.find(c=>c.name===b.service_category);
+    if (!name) return E('Please enter your name.',1);
+    if (!sc) return E('Please choose a service category.',1);
+    subcategory = b.service_subcategory==='Other' ? s(b.service_other,60) : (sc.subs.includes(b.service_subcategory) ? b.service_subcategory : '');
+    if (!subcategory) return E('Please choose a service subcategory.',1);
+    if (!description) return E('Please tell customers about your service.',1);
+    const exp=Number(b.experience_years); if (!(exp>=0 && exp<=70) || b.experience_years==='' || b.experience_years==null) return E('Please enter your years of experience.',1);
+    logo=img(b.logo); if (!logo) return E('Please add a profile photo or business logo.',1);
+    cat = db.prepare("SELECT id,name,icon,color1,color2 FROM categories WHERE slug='services'").get() || db.prepare("SELECT id,name,icon,color1,color2 FROM categories WHERE kind='business' ORDER BY sort").get();
+    phone=s(b.phone,20).replace(/\s+/g,''); whatsapp=s(b.whatsapp,20).replace(/\s+/g,'')||phone;
+    if (!phoneOk(phone)) return E('Please enter a valid mobile number.',2);
+    if (!phoneOk(whatsapp)) return E('Please enter a valid WhatsApp number.',2);
+    if (email && !/^\S+@\S+\.\S+$/.test(email)) return E('Please enter a valid email address.',2);
+    if (password.length < 6) return E('Password must be at least 6 characters.',2);
+    if (!district||!localBody||!locality||!s(b.address)) return E('Please complete all location fields.',3);
+    const days=(Array.isArray(b.available_days)?b.available_days:[]).filter(d=>WEEKDAYS.includes(d));
+    if (!days.length) return E('Please choose the days you are available.',5);
+    if (!s(b.open_time)||!s(b.close_time)) return E('Please set starting and closing time.',5);
+    details={ service_category: sc.name, experience_years: exp, home_service: yes(b.home_service), onsite_service: yes(b.onsite_service),
+      emergency_service: yes(b.emergency_service), appointment_required: yes(b.appointment_required), available_days: days, weekly_holiday: s(b.weekly_holiday,20)||'None' };
+    if (!biz) biz=name;
+  }
+  if (!db.prepare('SELECT id FROM areas WHERE id=?').get(area_id)) return E('Please choose your nearest Local Link area.',3);
+  if (!b.agree) return E('Please accept the partner terms to continue.', ptype==='goods'?7:6);
+  if (db.prepare('SELECT id FROM users WHERE phone=?'+(email?' OR email=?':'')).get(...(email?[phone,email]:[phone]))) return res.status(409).json({ error:'An account already exists with this email or phone. Please sign in instead.', step:2 });
+  Object.assign(details, { district, local_body_type: localBodyType, local_body: localBody, locality, maps_url: maps||null });
+  const address=s(b.address,300), pincode=s(b.pincode,6);
   const methods = (Array.isArray(b.payment_methods)?b.payment_methods:['cash']).filter(m=>['cash','card','upi'].includes(m));
   const plan_id = db.prepare('SELECT id FROM subscription_plans WHERE id=?').get(Number(b.plan_id)) ? Number(b.plan_id) : 1;
-  const mode = ['pickup','delivery','pickup_delivery'].includes(b.delivery_mode) ? b.delivery_mode : 'pickup_delivery';
+  const mode = ptype==='service' ? 'pickup' : (['pickup','delivery','pickup_delivery'].includes(b.delivery_mode) ? b.delivery_mode : 'pickup_delivery');
   let uid, bid;
   const tx = db.transaction(() => {
     const u = db.prepare("INSERT INTO users(name,email,phone,password_hash,role,avatar_color,area_id) VALUES (?,?,?,?,'business_partner','#0B5A55',?)")
-      .run(name, email, phone, bcrypt.hashSync(password, 10), area_id);
+      .run(name, email||null, phone, bcrypt.hashSync(password, 10), area_id);
     uid = Number(u.lastInsertRowid);
     const slug = biz.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/(^-|-$)/g,'').slice(0,50)+'-'+Math.random().toString(36).slice(2,6);
     const r = db.prepare(`INSERT INTO businesses(owner_id,name,slug,category_id,subcategory,area_id,description,phone,whatsapp,address,
         rating,review_count,price_level,emoji,color1,color2,open_min,close_min,verification_status,status,plan_id,featured,payment_methods,upi_id,
-        contact_name,contact_email,pincode,landmark,gstin,fssai,trade_license,delivery_mode,delivery_radius_km,association,source)
-      VALUES (?,?,?,?,?,?,?,?,?,?,0,0,2,?,?,?,?,?,'pending','pending',?,0,?,?,?,?,?,?,?,?,?,?,?,?,'self')`)
-      .run(uid, biz, slug, cat.id, s(b.subcategory,60)||cat.name, area_id, s(b.description,500)||null, phone, whatsapp, address,
-        cat.icon, cat.color1, cat.color2, toMin(b.open_time,540), toMin(b.close_time,1290), plan_id,
+        contact_name,contact_email,pincode,landmark,gstin,fssai,trade_license,delivery_mode,delivery_radius_km,association,source,
+        partner_type,reg_details,cover_url,logo_url)
+      VALUES (?,?,?,?,?,?,?,?,?,?,0,0,2,?,?,?,?,?,'pending','pending',?,0,?,?,?,?,?,?,?,?,?,?,?,?,'self',?,?,?,?)`)
+      .run(uid, biz, slug, cat.id, subcategory||cat.name, area_id, description||null,
+        ptype==='goods' ? details.shop_phone : phone, whatsapp, address,
+        ptype==='service' ? (SERVICE_CATEGORIES.find(c=>c.name===details.service_category).icon) : cat.icon, cat.color1, cat.color2,
+        toMin(b.open_time,540), toMin(b.close_time,1290), plan_id,
         (methods.length?methods:['cash']).join(','), methods.includes('upi') ? (s(b.upi_id,60)||null) : null,
-        name, email, pincode||null, s(b.landmark,120)||null, gstin||null, s(b.fssai,20)||null, s(b.trade_license,40)||null,
-        mode, mode==='pickup' ? null : (Number(b.delivery_radius_km)||3), s(b.association,120)||null);
+        name, email||null, pincode||null, s(b.landmark,120)||null, s(b.gstin,15).toUpperCase()||null, s(b.fssai,20)||null, s(b.trade_license,40)||null,
+        mode, mode==='pickup' ? null : (Number(b.delivery_radius_km)||3), s(b.association,120)||null,
+        ptype, JSON.stringify(details), cover || (ptype==='service' ? logo : null), logo);
     bid = Number(r.lastInsertRowid);
     db.prepare("INSERT INTO notifications(user_id,type,title,body) VALUES (?,?,?,?)").run(uid,'announcement','Application received',
-      `Thanks for registering ${biz}. Our team will verify your details, usually within 24–48 hours. You can add products while you wait.`);
+      `Thanks for registering ${biz}. Our team will verify your details, usually within 24–48 hours.${ptype==='goods'?' You can add products while you wait.':''}`);
     for (const a of db.prepare("SELECT id FROM users WHERE role IN ('admin','super_admin')").all())
-      db.prepare("INSERT INTO notifications(user_id,type,title,body) VALUES (?,?,?,?)").run(a.id,'partner_application','New partner registration',`${biz} (${cat.name}) is waiting for approval.`);
+      db.prepare("INSERT INTO notifications(user_id,type,title,body) VALUES (?,?,?,?)").run(a.id,'partner_application','New partner registration',`${biz} (${ptype==='service'?'Service · '+details.service_category:'Goods · '+cat.name}) is waiting for approval.`);
   });
   try { tx(); } catch (e) { return res.status(500).json({ error:'Could not register right now. Please try again.' }); }
   const user = db.prepare('SELECT * FROM users WHERE id=?').get(uid);
@@ -786,6 +851,7 @@ app.get('/api/admin/partner-applications', adminOnly, (req, res) => {
   const rows = db.prepare(`SELECT b.id, b.name, b.subcategory, b.status, b.verification_status, b.created_at, b.reviewed_at, b.review_note,
       b.phone, b.whatsapp, b.address, b.pincode, b.landmark, b.gstin, b.fssai, b.trade_license, b.delivery_mode, b.delivery_radius_km,
       b.association, b.payment_methods, b.upi_id, b.open_min, b.close_min, b.description, b.contact_name, b.contact_email,
+      b.partner_type, b.reg_details, b.cover_url, b.logo_url,
       c.name category, a.name area, sp.name plan, u.id user_id, u.name owner, u.email owner_email, u.phone owner_phone,
       (SELECT COUNT(*) FROM products p WHERE p.business_id=b.id) products
     FROM businesses b LEFT JOIN categories c ON c.id=b.category_id LEFT JOIN areas a ON a.id=b.area_id

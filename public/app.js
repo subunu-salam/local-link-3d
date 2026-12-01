@@ -1818,87 +1818,187 @@ function routeAfterLogin(){
 
 /* ==================== PARTNER SCREENS ==================== */
 SCREENS.p_login = (el) => renderLogin(el, 'partner');
-/* ---- partner self-registration: 5 steps, same auth look as sign-in ---- */
-const PREG_STEPS=['Account','Business','Location','Documents','Review'];
+/* ---- partner self-registration: choose Goods / Products or Services first, then a track-specific flow ---- */
+const PREG_FLOWS={
+  goods:['Type','Shop details','Contact','Location','Working hours','Shop photos','Documents','Review'],
+  service:['Type','Provider details','Contact','Location','Services offered','Availability','Review'],
+};
 let pregDraft=null;
 SCREENS.p_register = async (el) => {
-  if(!pregDraft) pregDraft={ step:0, payment_methods:['cash'], delivery_mode:'pickup_delivery', delivery_radius_km:3, open_time:'09:00', close_time:'21:30', plan_id:1 };
+  if(!pregDraft) pregDraft={ step:0, partner_type:'', payment_methods:['cash'], delivery_mode:'pickup_delivery', delivery_radius_km:3, open_time:'09:00', close_time:'21:00', plan_id:1, local_body_type:'Panchayat', weekly_holiday:'None', available_days:['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'], home_service:'', onsite_service:'', emergency_service:'', appointment_required:'' };
   const D=pregDraft;
   el.innerHTML=`<div class="auth-wrap preg"><div class="sk" style="height:300px;border-radius:18px"></div></div>`;
   let opt; try{ opt=await api('/partner/register/options'); }catch(e){ el.innerHTML=errorState(e.message,()=>routeRender()); return; }
+  opt.service_categories=opt.service_categories||[]; opt.districts=opt.districts||[]; opt.weekdays=opt.weekdays||['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
   const val=(k)=>esc(D[k]==null?'':String(D[k]));
   const F=(id,label,html,hint)=>`<div class="field"><label for="${id}">${label}</label>${html}${hint?`<small class="preg-hint">${hint}</small>`:''}</div>`;
   const inp=(id,label,attrs='',hint='')=>F(id,label,`<div class="input"><input id="${id}" data-k="${id}" value="${val(id)}" ${attrs}/></div>`,hint);
+  const ta=(id,label,ph,hint='')=>F(id,label,`<div class="input"><textarea id="${id}" data-k="${id}" rows="2" placeholder="${ph}">${val(id)}</textarea></div>`,hint);
+  const sel=(id,label,opts,ph)=>F(id,label,`<div class="input"><select id="${id}" data-k="${id}"><option value="">${ph}</option>${opts.map(o=>{ const [v,l]=Array.isArray(o)?o:[o,o]; return `<option value="${esc(String(v))}" ${String(D[id]??'')===String(v)?'selected':''}>${esc(l)}</option>`; }).join('')}</select></div>`);
+  const half=(a,b)=>`<div class="row" style="gap:10px"><div style="flex:1;min-width:0">${a}</div><div style="flex:1;min-width:0">${b}</div></div>`;
+  const yn=(k,label)=>`<div class="field"><label>${label} *</label><div class="preg-seg">${[['yes','Yes'],['no','No']].map(([v,l])=>`<button type="button" data-yn="${k}" data-v="${v}" class="${D[k]===v?'on':''}">${l}</button>`).join('')}</div></div>`;
+  const photo=(k,label,req,hint)=>`<div class="field"><label>${label}${req?' *':' (optional)'}</label>
+    <label class="preg-photo ${D[k]?'has':''}">${D[k]?`<img src="${D[k]}" alt=""/>`:`<span>📷</span><em>Tap to add photo</em>`}<input type="file" accept="image/*" data-photo="${k}" hidden/></label>
+    ${D[k]?`<a href="#" class="preg-photo-x" data-rmphoto="${k}">Remove</a>`:''}${hint?`<small class="preg-hint">${hint}</small>`:''}</div>`;
+  const days=opt.weekdays, holidayOpts=['None',...days];
   const areaName=(id)=>{ const a=opt.areas.find(x=>x.id==id); return a?a.name:''; };
   const catName=(id)=>{ const c=opt.categories.find(x=>x.id==id); return c?c.name:''; };
+  const steps=()=>D.partner_type?PREG_FLOWS[D.partner_type]:['Type'];
+  const last=()=>steps().length-1;
+  const locationStep=(goods)=>`
+      ${sel('district','District *',opt.districts,'Choose district')}
+      <div class="field"><label>Local body type *</label><div class="preg-seg">${['Panchayat','Municipality','Corporation'].map(v=>`<button type="button" data-lbt="${v}" class="${D.local_body_type===v?'on':''}">${v}</button>`).join('')}</div></div>
+      ${inp('local_body',`${esc(D.local_body_type)} name *`,`placeholder="e.g. Kunnamangalam ${esc(D.local_body_type)}"`)}
+      ${inp('locality','Locality / place name *','placeholder="e.g. Pantheerankavu"')}
+      ${sel('area_id','Nearest Local Link area *',opt.areas.map(a=>[a.id,a.name+(a.panchayath?' · '+a.panchayath:'')]),'Choose area')}
+      ${ta('address',goods?'Full shop address *':'Full address *','Building, street, post office')}
+      ${goods?half(inp('landmark','Nearby landmark *','placeholder="Near…"'),inp('pincode','Pincode','inputmode="numeric" maxlength="6" placeholder="673571"')):inp('pincode','Pincode','inputmode="numeric" maxlength="6" placeholder="673571"')}
+      ${F('maps_url',`Google Maps location${goods?' *':' (optional)'}`,`<div class="input"><input id="maps_url" data-k="maps_url" value="${val('maps_url')}" placeholder="Paste a Google Maps link"/></div><button type="button" class="btn sm ghost" id="pgloc" style="margin-top:8px">📍 Use my current location</button>`,'Open Google Maps, long-press your shop and share the link — or use your current location while at the premises.')}`;
+  const hoursStep=(goods)=>`
+      ${goods?'':`<div class="field"><label>Available days *</label><div class="pay-set">${days.map(d=>`<label class="paychk"><input type="checkbox" data-day="${d}" ${D.available_days.includes(d)?'checked':''}/> <span>${d.slice(0,3)}</span></label>`).join('')}</div></div>`}
+      ${half(F('open_time',goods?'Opening time *':'Starting time *',`<div class="input"><input id="open_time" data-k="open_time" type="time" value="${val('open_time')}"/></div>`),
+             F('close_time','Closing time *',`<div class="input"><input id="close_time" data-k="close_time" type="time" value="${val('close_time')}"/></div>`))}
+      ${sel('weekly_holiday','Weekly holiday',holidayOpts,'Choose')}`;
   const stepHtml=()=>{
-    if(D.step===0) return `
-      ${inp('name','Owner full name *','autocomplete="name" placeholder="As on your ID"')}
-      ${inp('phone','Mobile number *','type="tel" inputmode="numeric" autocomplete="tel" placeholder="10-digit mobile"','Customers and our team will reach you here. You can sign in with it.')}
-      ${inp('email','Email *','type="email" autocomplete="email" placeholder="you@shop.com"')}
-      ${inp('password','Create password *','type="password" autocomplete="new-password" placeholder="At least 6 characters"')}
-      ${inp('password2','Confirm password *','type="password" autocomplete="new-password" placeholder="Re-enter password"')}`;
-    if(D.step===1) return `
-      ${inp('business_name','Shop / business name *','placeholder="e.g. Fresh Mart Supermarket"')}
-      <div class="field"><label>Category *</label><div class="preg-cats">${opt.categories.map(c=>`<button type="button" class="preg-cat ${D.category_id==c.id?'on':''}" data-cat="${c.id}"><span>${c.icon||'🏷️'}</span>${esc(c.name)}</button>`).join('')}</div></div>
-      ${inp('subcategory','What do you sell?','placeholder="e.g. Grocery, Bakery, Pharmacy"')}
-      ${F('description','About your shop',`<div class="input"><textarea id="description" data-k="description" rows="2" placeholder="A line customers will see">${val('description')}</textarea></div>`)}
-      <div class="row" style="gap:10px">${F('open_time','Opens',`<div class="input"><input id="open_time" data-k="open_time" type="time" value="${val('open_time')}"/></div>`).replace('class="field"','class="field" style="flex:1"')}
-        ${F('close_time','Closes',`<div class="input"><input id="close_time" data-k="close_time" type="time" value="${val('close_time')}"/></div>`).replace('class="field"','class="field" style="flex:1"')}</div>`;
-    if(D.step===2) return `
-      ${F('area_id','Area *',`<div class="input"><select id="area_id" data-k="area_id"><option value="">Choose your area</option>${opt.areas.map(a=>`<option value="${a.id}" ${D.area_id==a.id?'selected':''}>${esc(a.name)}${a.panchayath?` · ${esc(a.panchayath)}`:''}</option>`).join('')}</select></div>`)}
-      ${F('address','Shop address *',`<div class="input"><textarea id="address" data-k="address" rows="2" placeholder="Building, street">${val('address')}</textarea></div>`)}
-      <div class="row" style="gap:10px"><div style="flex:1">${inp('pincode','Pincode','inputmode="numeric" maxlength="6" placeholder="673001"')}</div><div style="flex:1.4">${inp('landmark','Landmark','placeholder="Near…"')}</div></div>
-      ${inp('whatsapp','WhatsApp number','type="tel" inputmode="numeric" placeholder="Same as mobile if blank"')}
-      <div class="field"><label>How do customers get orders?</label><div class="preg-seg">${[['pickup','Pickup only'],['delivery','Delivery'],['pickup_delivery','Both']].map(([v,l])=>`<button type="button" data-mode="${v}" class="${D.delivery_mode===v?'on':''}">${l}</button>`).join('')}</div></div>
-      ${D.delivery_mode!=='pickup'?inp('delivery_radius_km','Delivery radius (km)','type="number" min="1" max="25" step="0.5"'):''}`;
-    if(D.step===3) return `
-      <p class="preg-note">${gi('shield')} Helps us verify your shop faster. Add what you have; you can add the rest later.</p>
-      ${inp('gstin','GSTIN','maxlength="15" style="text-transform:uppercase" placeholder="15-character GST number"')}
-      ${inp('fssai','FSSAI licence no.','maxlength="14" placeholder="For food businesses"')}
-      ${inp('trade_license','Trade licence no.','placeholder="Panchayath / municipality licence"')}
-      ${inp('association','Vyapari association / unit','placeholder="e.g. KVVES Kozhikode unit"')}
-      <div class="field"><label>Payments you accept</label><div class="pay-set">${[['cash','Cash'],['card','Card'],['upi','UPI / Online']].map(([v,l])=>`<label class="paychk"><input type="checkbox" data-pm="${v}" ${D.payment_methods.includes(v)?'checked':''}/> <span>${l}</span></label>`).join('')}</div></div>
-      ${D.payment_methods.includes('upi')?inp('upi_id','UPI ID','placeholder="yourstore@okhdfc"'):''}`;
+    const s=D.step, T=D.partner_type;
+    if(s===0) return `<p class="preg-note">What would you like to list on Local Link?</p>
+      <div class="preg-types">
+        <button type="button" class="preg-type ${T==='goods'?'on':''}" data-ptype="goods"><span>🛍️</span><b>Goods / Products</b><small>Shops that sell items — grocery, bakery, clothing, electronics, pharmacy…</small></button>
+        <button type="button" class="preg-type ${T==='service'?'on':''}" data-ptype="service"><span>🛠️</span><b>Services</b><small>Electricians, plumbers, tutors, beauticians, mechanics, photographers…</small></button>
+      </div>`;
+    if(T==='goods'){
+      if(s===1) return `
+        ${inp('business_name','Shop name *','placeholder="e.g. Fresh Mart Supermarket"')}
+        <div class="field"><label>Shop category *</label><div class="preg-cats">${opt.categories.map(c=>`<button type="button" class="preg-cat ${D.category_id==c.id?'on':''}" data-cat="${c.id}"><span>${c.icon||'🏷️'}</span>${esc(c.name)}</button>`).join('')}</div></div>
+        ${inp('subcategory','Shop subcategory *','placeholder="e.g. Supermarket, Bakery, Pharmacy"')}
+        ${inp('name','Shop owner name *','autocomplete="name" placeholder="As on your ID"')}
+        ${ta('description','Shop description','A line customers will see')}
+        ${inp('year_established','Year of establishment','type="number" inputmode="numeric" min="1900" max="'+new Date().getFullYear()+'" placeholder="e.g. 2012"')}`;
+      if(s===2) return `
+        ${inp('shop_phone','Shop mobile number *','type="tel" inputmode="numeric" placeholder="10-digit mobile"','Shown to customers.')}
+        ${inp('phone','Owner mobile number *','type="tel" inputmode="numeric" autocomplete="tel" placeholder="10-digit mobile"','You sign in with this number.')}
+        ${inp('whatsapp','WhatsApp number *','type="tel" inputmode="numeric" placeholder="10-digit WhatsApp"')}
+        ${inp('email','Email address *','type="email" autocomplete="email" placeholder="you@shop.com"')}
+        ${half(inp('password','Create password *','type="password" autocomplete="new-password" placeholder="Min 6 characters"'),inp('password2','Confirm password *','type="password" autocomplete="new-password" placeholder="Re-enter"'))}`;
+      if(s===3) return locationStep(true);
+      if(s===4) return hoursStep(true);
+      if(s===5) return `${photo('front_photo','Shop front photo',1)}${photo('inside_photo','Inside shop photo',1)}${photo('logo','Shop logo',0)}`;
+      if(s===6) return `
+        <p class="preg-note">${gi('shield')} Optional — helps us verify your shop faster.</p>
+        ${inp('gstin','GSTIN','maxlength="15" style="text-transform:uppercase" placeholder="15-character GST number"')}
+        ${inp('fssai','FSSAI licence no.','maxlength="14" placeholder="For food businesses"')}
+        ${inp('trade_license','Trade licence no.','placeholder="Panchayath / municipality licence"')}
+        ${inp('association','Vyapari association / unit','placeholder="e.g. KVVES Kozhikode unit"')}
+        <div class="field"><label>How do customers get orders?</label><div class="preg-seg">${[['pickup','Pickup only'],['delivery','Delivery'],['pickup_delivery','Both']].map(([v,l])=>`<button type="button" data-mode="${v}" class="${D.delivery_mode===v?'on':''}">${l}</button>`).join('')}</div></div>
+        ${D.delivery_mode!=='pickup'?inp('delivery_radius_km','Delivery radius (km)','type="number" min="1" max="25" step="0.5"'):''}
+        <div class="field"><label>Payments you accept</label><div class="pay-set">${[['cash','Cash'],['card','Card'],['upi','UPI / Online']].map(([v,l])=>`<label class="paychk"><input type="checkbox" data-pm="${v}" ${D.payment_methods.includes(v)?'checked':''}/> <span>${l}</span></label>`).join('')}</div></div>
+        ${D.payment_methods.includes('upi')?inp('upi_id','UPI ID','placeholder="yourstore@okhdfc"'):''}`;
+    }
+    if(T==='service'){
+      const sc=opt.service_categories.find(c=>c.name===D.service_category);
+      if(s===1) return `
+        ${inp('name','Your full name *','autocomplete="name" placeholder="As on your ID"')}
+        ${inp('business_name','Business / company name','placeholder="If applicable"')}
+        <div class="field"><label>Service category *</label><div class="preg-cats">${opt.service_categories.map(c=>`<button type="button" class="preg-cat ${D.service_category===c.name?'on':''}" data-scat="${esc(c.name)}"><span>${c.icon}</span>${esc(c.name)}</button>`).join('')}</div></div>
+        ${sc?`<div class="field"><label>Service subcategory *</label><div class="preg-chips">${sc.subs.map(x=>`<button type="button" class="${D.service_subcategory===x?'on':''}" data-ssub="${esc(x)}">${esc(x)}</button>`).join('')}</div></div>
+          ${D.service_subcategory==='Other'?inp('service_other','Describe your service *','placeholder="e.g. Upholstery repair"'):''}`:''}
+        ${photo('logo','Profile photo / business logo',1)}
+        ${ta('description','About the service provider *','What you do, areas you cover, specialities')}
+        ${inp('experience_years','Years of experience *','type="number" inputmode="numeric" min="0" max="70" placeholder="e.g. 5"')}`;
+      if(s===2) return `
+        ${inp('phone','Mobile number *','type="tel" inputmode="numeric" autocomplete="tel" placeholder="10-digit mobile"','You sign in with this number.')}
+        ${inp('whatsapp','WhatsApp number *','type="tel" inputmode="numeric" placeholder="10-digit WhatsApp"')}
+        ${inp('email','Email address (optional)','type="email" autocomplete="email" placeholder="you@example.com"')}
+        ${half(inp('password','Create password *','type="password" autocomplete="new-password" placeholder="Min 6 characters"'),inp('password2','Confirm password *','type="password" autocomplete="new-password" placeholder="Re-enter"'))}`;
+      if(s===3) return locationStep(false);
+      if(s===4) return `${yn('home_service','Home service available?')}${yn('onsite_service','On-site service available?')}${yn('emergency_service','Emergency service available?')}${yn('appointment_required','Appointment required?')}`;
+      if(s===5) return hoursStep(false);
+    }
+    // review
     const row=(k,v)=>`<div class="preg-rv"><span>${k}</span><b>${v?esc(String(v)):'—'}</b></div>`;
+    const loc=`<div class="preg-card"><div class="preg-ct">Location <a href="#" data-edit="3">Edit</a></div>${row('District',D.district)}${row(D.local_body_type,D.local_body)}${row('Locality',D.locality)}${row('Area',areaName(D.area_id))}${row('Address',[D.address,D.landmark,D.pincode].filter(Boolean).join(', '))}${row('Maps',D.maps_url?'Added':'')}</div>`;
+    const YN=v=>v==='yes'?'Yes':v==='no'?'No':'';
+    const body = T==='goods' ? `
+      <div class="preg-card"><div class="preg-ct">Shop details <a href="#" data-edit="1">Edit</a></div>${row('Shop',D.business_name)}${row('Category',catName(D.category_id))}${row('Subcategory',D.subcategory)}${row('Owner',D.name)}${row('Established',D.year_established)}</div>
+      <div class="preg-card"><div class="preg-ct">Contact <a href="#" data-edit="2">Edit</a></div>${row('Shop mobile',D.shop_phone)}${row('Owner mobile',D.phone)}${row('WhatsApp',D.whatsapp)}${row('Email',D.email)}</div>
+      ${loc}
+      <div class="preg-card"><div class="preg-ct">Working hours <a href="#" data-edit="4">Edit</a></div>${row('Hours',(D.open_time||'')+' – '+(D.close_time||''))}${row('Weekly holiday',D.weekly_holiday)}</div>
+      <div class="preg-card"><div class="preg-ct">Photos <a href="#" data-edit="5">Edit</a></div><div class="preg-thumbs">${['front_photo','inside_photo','logo'].filter(k=>D[k]).map(k=>`<img src="${D[k]}" alt=""/>`).join('')}</div></div>
+      <div class="preg-card"><div class="preg-ct">Documents & payments <a href="#" data-edit="6">Edit</a></div>${row('GSTIN',D.gstin)}${row('FSSAI',D.fssai)}${row('Trade licence',D.trade_license)}${row('Payments',D.payment_methods.join(', ').toUpperCase())}</div>`
+    : `
+      <div class="preg-card"><div class="preg-ct">Provider details <a href="#" data-edit="1">Edit</a></div>${D.logo?`<div class="preg-thumbs"><img src="${D.logo}" alt=""/></div>`:''}${row('Name',D.name)}${row('Business',D.business_name)}${row('Category',D.service_category)}${row('Subcategory',D.service_subcategory==='Other'?D.service_other:D.service_subcategory)}${row('Experience',D.experience_years!==''&&D.experience_years!=null?D.experience_years+' yrs':'')}</div>
+      <div class="preg-card"><div class="preg-ct">Contact <a href="#" data-edit="2">Edit</a></div>${row('Mobile',D.phone)}${row('WhatsApp',D.whatsapp)}${row('Email',D.email)}</div>
+      ${loc}
+      <div class="preg-card"><div class="preg-ct">Services offered <a href="#" data-edit="4">Edit</a></div>${row('Home service',YN(D.home_service))}${row('On-site service',YN(D.onsite_service))}${row('Emergency',YN(D.emergency_service))}${row('Appointment',YN(D.appointment_required))}</div>
+      <div class="preg-card"><div class="preg-ct">Availability <a href="#" data-edit="5">Edit</a></div>${row('Days',D.available_days.map(d=>d.slice(0,3)).join(', '))}${row('Hours',(D.open_time||'')+' – '+(D.close_time||''))}${row('Weekly holiday',D.weekly_holiday)}</div>`;
     return `
       <div class="field"><label>Choose a plan</label><div class="preg-plans">${opt.plans.map(p=>`<button type="button" class="preg-plan ${D.plan_id==p.id?'on':''}" data-plan="${p.id}"><b>${esc(p.name)}</b><span>${Number(p.price)?'₹'+Number(p.price).toLocaleString('en-IN')+(p.period?' / '+esc(p.period):''):'Free'}</span><small>${esc(p.tagline||'')}</small></button>`).join('')}</div></div>
-      <div class="preg-card"><div class="preg-ct">Account <a href="#" data-edit="0">Edit</a></div>${row('Owner',D.name)}${row('Mobile',D.phone)}${row('Email',D.email)}</div>
-      <div class="preg-card"><div class="preg-ct">Business <a href="#" data-edit="1">Edit</a></div>${row('Shop',D.business_name)}${row('Category',catName(D.category_id))}${row('Hours',(D.open_time||'')+' – '+(D.close_time||''))}</div>
-      <div class="preg-card"><div class="preg-ct">Location <a href="#" data-edit="2">Edit</a></div>${row('Area',areaName(D.area_id))}${row('Address',[D.address,D.landmark,D.pincode].filter(Boolean).join(', '))}${row('Orders',{pickup:'Pickup only',delivery:'Delivery',pickup_delivery:'Pickup & delivery'}[D.delivery_mode]+(D.delivery_mode!=='pickup'?` · ${D.delivery_radius_km||3} km`:''))}</div>
-      <div class="preg-card"><div class="preg-ct">Documents & payments <a href="#" data-edit="3">Edit</a></div>${row('GSTIN',D.gstin)}${row('FSSAI',D.fssai)}${row('Trade licence',D.trade_license)}${row('Payments',D.payment_methods.join(', ').toUpperCase())}</div>
+      <div class="preg-card"><div class="preg-ct">Listing type <a href="#" data-edit="0">Change</a></div>${row('Type',T==='goods'?'Goods / Products':'Services')}</div>
+      ${body}
       <label class="preg-agree"><input type="checkbox" id="agree" ${D.agree?'checked':''}/> <span>I confirm these details are correct and agree to the Local Link partner terms.</span></label>`;
   };
   const draw=()=>{
+    const S=steps(), n=S.length;
     el.innerHTML=`<div class="auth-wrap preg">
-      <div class="row" style="gap:10px;align-items:center"><button class="tb-btn" id="pgb" aria-label="Back">${I.back}</button><div style="flex:1"><b style="font-size:16px">Register your shop</b><div class="muted" style="font-size:12px">Step ${D.step+1} of 5 · ${PREG_STEPS[D.step]}</div></div>${logoMark(30)}</div>
-      <div class="preg-steps" aria-hidden="true">${PREG_STEPS.map((n,i)=>`<i class="${i<D.step?'done':i===D.step?'on':''}"><span>${i<D.step?'✓':i+1}</span><em>${n}</em></i>`).join('')}</div>
+      <div class="row" style="gap:10px;align-items:center"><button class="tb-btn" id="pgb" aria-label="Back">${I.back}</button><div style="flex:1"><b style="font-size:16px">${D.partner_type==='service'?'Register your service':'Register your shop'}</b><div class="muted" style="font-size:12px">${D.partner_type?`Step ${D.step+1} of ${n} · ${S[D.step]}`:'Get started'}</div></div>${logoMark(30)}</div>
+      ${D.partner_type?`<div class="preg-steps" aria-hidden="true">${S.map((nm,i)=>`<i class="${i<D.step?'done':i===D.step?'on':''}"><span>${i<D.step?'✓':i+1}</span><em>${nm}</em></i>`).join('')}</div>`:''}
       <div class="preg-body" id="pgbody">${stepHtml()}</div>
       <div id="pgerr" class="preg-err" role="alert" hidden></div>
-      <button class="btn block" id="pgnext">${D.step<4?'Continue':'Submit for approval'}</button>
+      <button class="btn block" id="pgnext">${D.step<last()||!D.partner_type?'Continue':'Submit for approval'}</button>
       ${D.step===0?`<p style="font-size:13px;text-align:center;margin-top:12px;color:var(--body)">Already a partner? <a href="#" id="pglogin" style="color:var(--primary);font-weight:700">Sign in</a></p>`:''}
       <div style="flex:1"></div></div>`;
     const sync=()=>{ el.querySelectorAll('[data-k]').forEach(i=>{ D[i.dataset.k]=i.value.trim(); }); const ag=$('#agree'); if(ag) D.agree=ag.checked; };
-    el.querySelectorAll('[data-cat]').forEach(b=>b.onclick=()=>{ sync(); D.category_id=Number(b.dataset.cat); if(!D.subcategory) D.subcategory=''; draw(); });
-    el.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{ sync(); D.delivery_mode=b.dataset.mode; draw(); });
-    el.querySelectorAll('[data-plan]').forEach(b=>b.onclick=()=>{ sync(); D.plan_id=Number(b.dataset.plan); draw(); });
+    const on=(sel,fn)=>el.querySelectorAll(sel).forEach(b=>b.onclick=(e)=>{ e.preventDefault(); sync(); fn(b); draw(); });
+    on('[data-ptype]',b=>{ D.partner_type=b.dataset.ptype; });
+    on('[data-cat]',b=>{ D.category_id=Number(b.dataset.cat); });
+    on('[data-scat]',b=>{ if(D.service_category!==b.dataset.scat){ D.service_category=b.dataset.scat; D.service_subcategory=''; } });
+    on('[data-ssub]',b=>{ D.service_subcategory=b.dataset.ssub; });
+    on('[data-yn]',b=>{ D[b.dataset.yn]=b.dataset.v; });
+    on('[data-lbt]',b=>{ D.local_body_type=b.dataset.lbt; });
+    on('[data-mode]',b=>{ D.delivery_mode=b.dataset.mode; });
+    on('[data-plan]',b=>{ D.plan_id=Number(b.dataset.plan); });
+    on('[data-rmphoto]',b=>{ D[b.dataset.rmphoto]=''; });
+    on('[data-edit]',b=>{ D.step=Number(b.dataset.edit); });
     el.querySelectorAll('[data-pm]').forEach(c=>c.onchange=()=>{ sync(); D.payment_methods=[...el.querySelectorAll('[data-pm]:checked')].map(x=>x.dataset.pm); draw(); });
-    el.querySelectorAll('[data-edit]').forEach(a=>a.onclick=(e)=>{ e.preventDefault(); sync(); D.step=Number(a.dataset.edit); draw(); });
+    el.querySelectorAll('[data-day]').forEach(c=>c.onchange=()=>{ sync(); D.available_days=days.filter(d=>{ const x=el.querySelector(`[data-day="${d}"]`); return x&&x.checked; }); });
+    el.querySelectorAll('[data-photo]').forEach(f=>f.onchange=async()=>{ sync(); const file=f.files&&f.files[0]; if(!file) return;
+      try{ D[f.dataset.photo]=await readImageFile(file,1000); draw(); }catch(e){ toast('Could not read that image — try another photo'); } });
+    const gl=$('#pgloc'); if(gl) gl.onclick=()=>{ sync(); if(!navigator.geolocation) return toast('Location not available on this device');
+      gl.textContent='Locating…'; navigator.geolocation.getCurrentPosition(p=>{ D.maps_url=`https://www.google.com/maps?q=${p.coords.latitude.toFixed(6)},${p.coords.longitude.toFixed(6)}`; draw(); toast('Location added'); },
+        ()=>{ gl.textContent='📍 Use my current location'; toast('Could not get your location — paste a Maps link instead'); },{enableHighAccuracy:true,timeout:10000}); };
     const pl=$('#pglogin'); if(pl) pl.onclick=(e)=>{ e.preventDefault(); back(); };
     $('#pgb').onclick=()=>{ sync(); if(D.step>0){ D.step--; draw(); } else back(); };
     const err=(m)=>{ const x=$('#pgerr'); x.textContent=m; x.hidden=false; buzz&&buzz([10,40,10]); };
-    const check=()=>{
-      if(D.step===0){ if(!D.name||!D.phone||!D.email||!D.password) return 'Please fill in all fields.';
-        if(!/^\+?\d{10,13}$/.test(D.phone.replace(/\s+/g,''))) return 'Enter a valid 10-digit mobile number.';
-        if(!/^\S+@\S+\.\S+$/.test(D.email)) return 'Enter a valid email address.';
-        if(D.password.length<6) return 'Password must be at least 6 characters.'; if(D.password!==D.password2) return 'Passwords do not match.'; }
-      if(D.step===1){ if(!D.business_name) return 'Enter your shop name.'; if(!D.category_id) return 'Choose a category.'; }
-      if(D.step===2){ if(!D.area_id) return 'Choose your area.'; if(!D.address) return 'Enter your shop address.'; if(D.pincode && !/^\d{6}$/.test(D.pincode)) return 'Pincode must be 6 digits.'; }
-      if(D.step===3){ if(D.gstin && !/^[0-9A-Za-z]{15}$/.test(D.gstin)) return 'GSTIN should be 15 letters/numbers.'; if(!D.payment_methods.length) return 'Pick at least one payment method.'; }
-      if(D.step===4){ if(!D.agree) return 'Please accept the partner terms.'; }
+    const phoneOk=v=>/^\+?\d{10,13}$/.test(String(v||'').replace(/\s+/g,''));
+    const pwCheck=()=>{ if(!D.password||D.password.length<6) return 'Password must be at least 6 characters.'; if(D.password!==D.password2) return 'Passwords do not match.'; };
+    const locCheck=(goods)=>{ if(!D.district) return 'Choose your district.'; if(!D.local_body) return `Enter your ${D.local_body_type} name.`; if(!D.locality) return 'Enter your locality / place name.';
+      if(!D.area_id) return 'Choose your nearest Local Link area.'; if(!D.address) return 'Enter your full address.'; if(goods&&!D.landmark) return 'Enter a nearby landmark.';
+      if(D.pincode && !/^\d{6}$/.test(D.pincode)) return 'Pincode must be 6 digits.'; if(goods&&!D.maps_url) return 'Add your Google Maps location.'; };
+    const check=()=>{ const s=D.step, T=D.partner_type;
+      if(s===0) return T?null:'Choose Goods / Products or Services.';
+      if(s===last()) return D.agree?null:'Please accept the partner terms.';
+      if(T==='goods'){
+        if(s===1){ if(!D.business_name) return 'Enter your shop name.'; if(!D.category_id) return 'Choose a shop category.'; if(!D.subcategory) return 'Enter a shop subcategory.'; if(!D.name) return 'Enter the shop owner name.';
+          const y=Number(D.year_established); if(D.year_established && !(y>=1900&&y<=new Date().getFullYear())) return 'Enter a valid year of establishment.'; }
+        if(s===2){ if(!phoneOk(D.shop_phone)) return 'Enter a valid shop mobile number.'; if(!phoneOk(D.phone)) return 'Enter a valid owner mobile number.'; if(!phoneOk(D.whatsapp)) return 'Enter a valid WhatsApp number.';
+          if(!/^\S+@\S+\.\S+$/.test(D.email||'')) return 'Enter a valid email address.'; return pwCheck(); }
+        if(s===3) return locCheck(true);
+        if(s===4){ if(!D.open_time||!D.close_time) return 'Set opening and closing time.'; }
+        if(s===5){ if(!D.front_photo) return 'Add a shop front photo.'; if(!D.inside_photo) return 'Add an inside shop photo.'; }
+        if(s===6){ if(D.gstin && !/^[0-9A-Za-z]{15}$/.test(D.gstin)) return 'GSTIN should be 15 letters/numbers.'; if(!D.payment_methods.length) return 'Pick at least one payment method.'; }
+      } else {
+        if(s===1){ if(!D.name) return 'Enter your name.'; if(!D.service_category) return 'Choose a service category.'; if(!D.service_subcategory) return 'Choose a service subcategory.';
+          if(D.service_subcategory==='Other'&&!D.service_other) return 'Describe your service.'; if(!D.logo) return 'Add a profile photo or business logo.';
+          if(!D.description) return 'Tell customers about your service.'; const x=Number(D.experience_years); if(D.experience_years===''||D.experience_years==null||!(x>=0&&x<=70)) return 'Enter your years of experience.'; }
+        if(s===2){ if(!phoneOk(D.phone)) return 'Enter a valid mobile number.'; if(!phoneOk(D.whatsapp)) return 'Enter a valid WhatsApp number.';
+          if(D.email && !/^\S+@\S+\.\S+$/.test(D.email)) return 'Enter a valid email address.'; return pwCheck(); }
+        if(s===3) return locCheck(false);
+        if(s===4){ for(const k of ['home_service','onsite_service','emergency_service','appointment_required']) if(!D[k]) return 'Please answer Yes or No for each service type.'; }
+        if(s===5){ if(!D.available_days.length) return 'Choose the days you are available.'; if(!D.open_time||!D.close_time) return 'Set starting and closing time.'; }
+      }
       return null; };
     $('#pgnext').onclick=async()=>{ sync(); const m=check(); if(m) return err(m);
-      if(D.step<4){ D.step++; draw(); const sc=$('#screen'); if(sc) sc.scrollTop=0; return; }
+      if(D.step<last()){ D.step++; draw(); const sc=$('#screen'); if(sc) sc.scrollTop=0; return; }
       const btn=$('#pgnext'); btn.disabled=true; btn.textContent='Submitting…';
       try{ const body={...D, area_id:Number(D.area_id)}; delete body.password2; delete body.step;
         const r=await api('/partner/register',{method:'POST',body});
@@ -2601,6 +2701,12 @@ async function renderAdminPartnerApps(el){
           <span class="badge ${tone(r.status)}">${esc(r.status)}</span><span class="faint" style="font-size:12px;white-space:nowrap">${esc(fmtWhen(r.created_at))}</span></summary>
         <div class="pa-body">
           <div class="kvgrid">
+            ${(()=>{ let x={}; try{ x=JSON.parse(r.reg_details||'{}')||{}; }catch(e){} const Y=v=>v===true?'Yes':v===false?'No':''; return kv('Listing type',r.partner_type==='service'?'Services':'Goods / Products')
+              +(r.partner_type==='service'?kv('Service category',x.service_category)+kv('Experience',x.experience_years!=null?x.experience_years+' yrs':'')+kv('Home service',Y(x.home_service))+kv('On-site service',Y(x.onsite_service))+kv('Emergency',Y(x.emergency_service))+kv('Appointment required',Y(x.appointment_required))+kv('Available days',(x.available_days||[]).join(', '))
+                 :kv('Established',x.year_established)+kv('Shop mobile',x.shop_phone))
+              +kv('District',x.district)+kv(x.local_body_type||'Local body',x.local_body)+kv('Locality',x.locality)+kv('Weekly holiday',x.weekly_holiday)
+              +(x.maps_url?`<div class="kv"><span class="kk">Maps</span><span class="vv"><a href="${esc(x.maps_url)}" target="_blank" rel="noopener">Open location</a></span></div>`:'')
+              +((r.cover_url||x.inside_photo||r.logo_url)?`<div class="kv" style="grid-column:1/-1"><span class="kk">Photos</span><span class="vv preg-thumbs">${[r.cover_url,x.inside_photo,r.logo_url].filter((v,i,a)=>v&&a.indexOf(v)===i).map(u=>`<img src="${esc(u)}" alt=""/>`).join('')}</span></div>`:''); })()}
             ${kv('Owner',r.owner)}${kv('Mobile',r.owner_phone)}${kv('Email',r.owner_email)}${kv('WhatsApp',r.whatsapp)}
             ${kv('Address',[r.address,r.landmark,r.pincode].filter(Boolean).join(', '))}${kv('Area',r.area)}
             ${kv('Hours',hm(r.open_min)+' – '+hm(r.close_min))}${kv('Orders',{pickup:'Pickup only',delivery:'Delivery',pickup_delivery:'Pickup & delivery'}[r.delivery_mode]+(r.delivery_radius_km?` · ${r.delivery_radius_km} km`:''))}

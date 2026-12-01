@@ -169,6 +169,9 @@ function migrate() {
   add('orders', 'rating', 'INTEGER');
   // Partner self-registration (additive only — existing rows keep their values)
   add('businesses', 'contact_name', 'TEXT');
+  add('businesses', 'partner_type', "TEXT DEFAULT 'goods'");
+  add('businesses', 'reg_details', 'TEXT');
+  add('businesses', 'logo_url', 'TEXT');
   add('businesses', 'contact_email', 'TEXT');
   add('businesses', 'pincode', 'TEXT');
   add('businesses', 'landmark', 'TEXT');
