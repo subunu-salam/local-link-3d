@@ -19,6 +19,17 @@ In **Admin → Locations**, every area (Kunnamangalam, Inapura, Chelavur, Nadakk
 
 ---
 
+## 🧾 v24 — Partner onboarding review (4 Dec 2026)
+- **3-step registration** (was 7–8): *Shop details* (type, category, owner, contact, location; timings & photos optional) → *Documents* (optional) → *Review & submit*.
+- **Drop-downs everywhere**: category → sub-category (filtered), each with an **Other** option + text box; owner name accepts letters only; `+91` fixed with a 10-digit check (*"Please enter 10 digit number"*) and a **same number for all** checkbox.
+- **Real Kerala local bodies** in `src/data/kerala-lsg.json`, served by `src/geo.js` → `/api/geo/local-bodies`, `/api/geo/localities`: all **14 districts, 6 corporations, 87 municipalities, 941 grama panchayats** and their **20,960 wards** (used as the Locality list). Source: State Election Commission Kerala data for the Dec-2025 local body elections. Choosing a district fills the local-body list; choosing a local body fills localities and the nearest Local Link area. Long lists are searchable.
+- **Use my location** fills district, local body, address and pincode (`/api/geo/reverse` — Google Geocoding when `GOOGLE_MAPS_API_KEY`/`GOOGLE_PLACES_API_KEY` is set, otherwise OpenStreetMap).
+- **English / മലയാളം** toggle on the form (Google Translate).
+- **Free Trial** plan — *for the first 1,000 registrations* (ⓘ *The first 1,000 registrations will get 3 months free.*).
+- After submitting the partner sees **Under review**; they can browse but can't add products until approved (enforced on the server).
+- **Admin**: notification centre (bell) for new registrations; Partner registrations is now a searchable, paginated **list** with a details drawer. Each registration records the time it took to fill in, for user testing.
+- **Fix**: approved self-registered shops now show on the customer home rails (they were only listed when `featured=1`). Services of pending shops are no longer public.
+
 ## 🎨 v23 — Rebuilt on VoiceBite's UI/UX
 The old styling (`styles.css`, `fx.css`, `fx.js` and the 3D globe) is gone. All three apps now run on one VoiceBite-based design system in Local Link's teal + coral:
 - `public/vb.css` — the whole design system: aurora stage + phone frame, frosted header that tightens on scroll, big italic display type, soft cards, pill controls, floating dock with a raised centre button, voice screen, bento admin console.
