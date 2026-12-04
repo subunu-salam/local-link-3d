@@ -19,7 +19,11 @@ export function publicUser(u) {
 }
 
 export function login(identifier, password) {
-  const user = db.prepare('SELECT * FROM users WHERE email = ? OR phone = ?').get(identifier, identifier);
+  const id = String(identifier || '').trim();
+  // phones may be stored as "+91XXXXXXXXXX" (partner registration) or as typed; accept any of those forms
+  const digits = id.replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '');
+  const forms = /^\d{10}$/.test(digits) ? [id, digits, '+91' + digits, '91' + digits] : [id];
+  const user = db.prepare(`SELECT * FROM users WHERE email = ? OR phone IN (${forms.map(() => '?').join(',')})`).get(id.toLowerCase(), ...forms);
   if (!user) return null;
   if (!bcrypt.compareSync(password, user.password_hash)) return null;
   return user;

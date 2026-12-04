@@ -190,7 +190,7 @@ export function seed({ force = false } = {}) {
   schema();
   migrate();
   const count = db.prepare('SELECT COUNT(*) c FROM categories').get().c;
-  if (count > 0 && !force) return;
+  if (count > 0 && !force) return ensureTrialPlan();
   if (force) {
     for (const t of ['users','districts','panchayaths','areas','categories','businesses','products','services','workers','drivers','offers','news','events','local_info','reviews','orders','enquiries','subscription_plans','notifications','saved_items','advertisements','settings','chat_messages','leads','lead_claims'])
       db.exec(`DELETE FROM ${t}`);
@@ -562,7 +562,14 @@ export function seed({ force = false } = {}) {
     ad('Diwali specials (ended)','home_banner',4,"date('now','-40 days')","date('now','-20 days')",9800,720,'expired');
   });
   tx();
+  ensureTrialPlan();
   console.log('✅ Seeded Local Link database:', DB_FILE);
+}
+// Free Trial — 3 months free for the first 1,000 partner registrations (shown first in the plan picker).
+function ensureTrialPlan() {
+  db.prepare('INSERT OR IGNORE INTO subscription_plans(id,name,price,period,tagline,features,sort,popular) VALUES (?,?,?,?,?,?,?,?)')
+    .run(4, 'Free Trial', 0, '3 months', 'for the first 1,000 registrations',
+      JSON.stringify(['3 months free','Business listing & contact','Add products & services','Online ordering & cart','Customer enquiries']), 0, 0);
 }
 
 // CLI: node src/db.js --seed  (force reseed)
