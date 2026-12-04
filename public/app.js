@@ -1999,7 +1999,10 @@ SCREENS.p_register = async (el) => {
   const draw=()=>{
     const n=PREG_STEPS.length, s=D.step, ml=gtLang()==='ml';
     el.innerHTML=`<div class="auth-wrap preg">
-      <header class="preg-hd"><div class="preg-hd-bg" aria-hidden="true"><i></i><i></i><i></i></div>
+      <header class="preg-hd"><div class="preg-hd-bg" aria-hidden="true"><i></i><i></i>
+          <svg class="preg-hd-map" viewBox="0 0 220 150" fill="none"><path d="M10 120 C 50 120, 60 70, 100 72 S 150 110, 182 52" stroke="rgba(255,255,255,.35)" stroke-width="1.6" stroke-dasharray="2 6" stroke-linecap="round"/>
+            <circle cx="10" cy="120" r="3.5" fill="rgba(255,255,255,.55)"/><circle cx="100" cy="72" r="3.5" fill="rgba(255,255,255,.55)"/>
+            <g transform="translate(168 14)"><path d="M14 42s-13-12.3-13-22A13 13 0 0 1 27 20c0 9.7-13 22-13 22Z" fill="#fff"/><circle cx="14" cy="20" r="5" fill="#0B5A55"/></g></svg></div>
         <div class="preg-top"><button class="tb-btn" id="pgb" aria-label="Back">${I.back}</button><span class="preg-brand">${logoMark(24)}<span>Local Link <em>Partner</em></span></span>
           <div class="preg-lang notranslate" translate="no" role="group" aria-label="Language"><button type="button" data-lang="en" class="${ml?'':'on'}">EN</button><button type="button" data-lang="ml" class="${ml?'on':''}">മലയാളം</button></div></div>
         <span class="preg-eyebrow">Step ${s} of ${n} · ${PREG_STEPS[s-1]}</span>
