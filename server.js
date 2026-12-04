@@ -77,7 +77,7 @@ const SERVICE_CATEGORIES=[
   ['Transportation','🚚',['Taxi','Pickup','Goods Transport']],
   ['Digital Services','💻',['Graphic Designer','Web Developer','Digital Marketing']],
   ['Agriculture','🌱',['Gardener','Farm Worker','Agricultural Consultant']],
-  ['Personal & Other Services','🧵',['Tailor','Laundry','Pet Groomer']],
+  ['Personal & Other Services','🧵',['Tailor','Laundry','Pet Groomer','Other']],
 ].map(([name,icon,subs])=>({name,icon,subs}));
 // Sub-categories for shops that sell goods, keyed by category slug ("Other" is added by the form).
 const GOODS_SUBCATEGORIES={
@@ -173,8 +173,8 @@ app.post('/api/partner/register', (req, res) => {
   }
   if (!name) return E(ptype==='goods'?'Please enter the shop owner name.':'Please enter your name.',1,'name');
   if (!nameOk(name)) return E('Name can only contain letters and spaces.',1,'name');
-  const ownerPhone=mobile(b.phone), shopPhone=ptype==='goods'?mobile(b.same_number?b.phone:b.shop_phone):ownerPhone, whatsapp=mobile(b.same_number?b.phone:b.whatsapp);
-  if (ptype==='goods' && !shopPhone) return E('Please enter 10 digit number',1,'shop_phone');
+  const ownerPhone=mobile(b.phone), shopPhone=mobile(b.same_number?b.phone:(b.shop_phone||b.phone)), whatsapp=mobile(b.same_number?b.phone:b.whatsapp);
+  if (!shopPhone) return E('Please enter 10 digit number',1,'shop_phone');
   if (!ownerPhone) return E('Please enter 10 digit number',1,'phone');
   if (!whatsapp) return E('Please enter 10 digit number',1,'whatsapp');
   const email=s(b.email,120).toLowerCase(); if (email && !/^\S+@\S+\.\S+$/.test(email)) return E('Please enter a valid email address.',1,'email');
