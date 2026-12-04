@@ -1824,6 +1824,17 @@ SCREENS.p_login = (el) => renderLogin(el, 'partner');
    Location fields are fixed lists from the State Election Commission's LSGI data
    (district → corporation / municipality / panchayat → ward/locality). */
 const PREG_STEPS=['Shop details','Documents','Review & submit'];
+const _pi=(d)=>`<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const PI={
+  store:_pi('<path d="M3.5 9.5 5 4.5h14l1.5 5"/><path d="M4.5 9.5v10h15v-10"/><path d="M3.5 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0"/><path d="M10 19.5v-5h4v5"/>'),
+  tool:_pi('<path d="M14.7 6.3a4 4 0 0 0 5 5L12 19a2.1 2.1 0 0 1-3-3l7.7-7.7"/><path d="M14.7 6.3 17 4"/>'),
+  pin:_pi('<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21Z"/><circle cx="12" cy="9.5" r="2.5"/>'),
+  camera:_pi('<path d="M4 8h3l2-3h6l2 3h3v11H4Z"/><circle cx="12" cy="13" r="3.5"/>'),
+  info:_pi('<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/>'),
+  chev:_pi('<path d="m6 9 6 6 6-6"/>'),
+  check:_pi('<path d="m5 12.5 4.5 4.5L19 7.5"/>'),
+  doc:_pi('<path d="M7 3h7l5 5v13H7Z"/><path d="M14 3v5h5"/>'),
+};
 const PREG_OTHER='Other';
 let pregDraft=null;
 const pregCache={ lb:{}, loc:{} };
@@ -1873,13 +1884,13 @@ SCREENS.p_register = async (el) => {
   const inp=(id,label,attrs='',hint='')=>F(id,label,`<div class="input"><input id="${id}" data-k="${id}" value="${val(id)}" ${attrs}/></div>`,hint);
   const ta=(id,label,ph)=>F(id,label,`<div class="input"><textarea id="${id}" data-k="${id}" rows="2" placeholder="${ph}">${val(id)}</textarea></div>`);
   const sel=(id,label,opts,ph,attrs='')=>F(id,label,`<div class="input"><select id="${id}" data-k="${id}" ${attrs}><option value="">${ph}</option>${opts.map(o=>{ const [v,l]=Array.isArray(o)?o:[o,o]; return `<option value="${esc(String(v))}" ${String(D[id]??'')===String(v)?'selected':''}>${esc(l)}</option>`; }).join('')}</select></div>`);
-  const pick=(id,label,shown,ph,disabled)=>F(id,label,`<button type="button" class="input pk-btn ${shown?'':'ph'}" data-pick="${id}" ${disabled?'disabled':''} aria-haspopup="dialog"><span>${esc(shown||ph)}</span><i aria-hidden="true">▾</i></button>`);
+  const pick=(id,label,shown,ph,disabled)=>F(id,label,`<button type="button" class="input pk-btn ${shown?'':'ph'}" data-pick="${id}" ${disabled?'disabled':''} aria-haspopup="dialog"><span>${esc(shown||ph)}</span><i aria-hidden="true">${PI.chev}</i></button>`);
   const other=(k,label,ph)=>inp(k,label,`placeholder="${ph}" maxlength="60"`,'We review these and add missing ones to the list.');
   const phone=(id,label,hint)=>F(id,label,`<div class="input preg-tel"><span class="cc" translate="no">+91</span><input id="${id}" data-k="${id}" value="${val(id)}" type="tel" inputmode="numeric" autocomplete="${id==='phone'?'tel-national':'off'}" placeholder="10-digit mobile number" data-tel/></div>`,hint);
   const half=(a,b)=>`<div class="row" style="gap:10px"><div style="flex:1;min-width:0">${a}</div><div style="flex:1;min-width:0">${b}</div></div>`;
   const yn=(k,label)=>`<div class="field"><label>${label}</label><div class="preg-seg">${[['yes','Yes'],['no','No']].map(([v,l])=>`<button type="button" data-yn="${k}" data-v="${v}" class="${D[k]===v?'on':''}">${l}</button>`).join('')}</div></div>`;
   const photo=(k,label)=>`<div class="field"><label>${label}</label>
-    <label class="preg-photo sm ${D[k]?'has':''}">${D[k]?`<img src="${D[k]}" alt=""/>`:`<span>📷</span><em>Tap to add</em>`}<input type="file" accept="image/*" data-photo="${k}" hidden/></label>
+    <label class="preg-photo sm ${D[k]?'has':''}">${D[k]?`<img src="${D[k]}" alt=""/>`:`<span>${PI.camera}</span><em>Add photo</em>`}<input type="file" accept="image/*" data-photo="${k}" hidden/></label>
     ${D[k]?`<a href="#" class="preg-photo-x" data-rmphoto="${k}">Remove</a>`:''}</div>`;
   const sect=(key,title,sub,html)=>`<details class="preg-opt" data-open="${key}" ${D.open[key]?'open':''}><summary><b>${title}</b><small>${sub}</small></summary><div class="preg-optb">${html}</div></details>`;
   const head=(t)=>`<div class="preg-sh">${t}</div>`;
@@ -1908,7 +1919,7 @@ SCREENS.p_register = async (el) => {
     const gc=goodsCat(), sc=svcCat();
     const catBlock = G() ? `
       ${inp('business_name','Shop name *','maxlength="100" placeholder="e.g. Fresh Mart Supermarket" autocomplete="organization"')}
-      ${half(sel('category_id','Shop category *',opt.categories.map(c=>[c.id,`${c.icon||''} ${c.name}`]).concat([[PREG_OTHER,'Other']]),'Choose category'),
+      ${half(sel('category_id','Shop category *',opt.categories.map(c=>[c.id,c.name]).concat([[PREG_OTHER,'Other']]),'Choose category'),
              D.category_id===PREG_OTHER?other('category_other','Your category *','e.g. Florist')
                :sel('subcategory','Sub-category *',(gc?gc.subs:[]).concat([PREG_OTHER]),gc?'Choose sub-category':'Choose category first',gc?'':'disabled'))}
       ${D.category_id!==PREG_OTHER&&D.subcategory===PREG_OTHER?other('subcategory_other','Your sub-category *','e.g. Organic store'):''}
@@ -1917,13 +1928,13 @@ SCREENS.p_register = async (el) => {
     : `
       ${inp('name','Your full name *','autocomplete="name" maxlength="80" placeholder="As on your ID" data-name')}
       ${inp('business_name','Business / company name','maxlength="100" placeholder="If applicable" autocomplete="organization"')}
-      ${half(sel('service_category','Service category *',opt.service_categories.map(c=>[c.name,`${c.icon} ${c.name}`]).concat([[PREG_OTHER,'Other']]),'Choose category'),
+      ${half(sel('service_category','Service category *',opt.service_categories.map(c=>[c.name,c.name]).concat([[PREG_OTHER,'Other']]),'Choose category'),
              D.service_category===PREG_OTHER?other('category_other','Your category *','e.g. Pest control')
                :sel('service_subcategory','Sub-category *',(sc?sc.subs:[]).concat([PREG_OTHER]),sc?'Choose sub-category':'Choose category first',sc?'':'disabled'))}
       ${D.service_category!==PREG_OTHER&&D.service_subcategory===PREG_OTHER?other('subcategory_other','Your service *','e.g. Upholstery repair'):''}`;
     const lb=lbSel();
     return `
-      <div class="preg-seg preg-kind" role="tablist">${[['goods','🛍️ Sell goods'],['service','🛠️ Offer a service']].map(([v,l])=>`<button type="button" role="tab" aria-selected="${T===v}" data-ptype="${v}" class="${T===v?'on':''}">${l}</button>`).join('')}</div>
+      <div class="preg-seg preg-kind" role="tablist">${[['goods','Sell products',PI.store],['service','Offer a service',PI.tool]].map(([v,l,ic])=>`<button type="button" role="tab" aria-selected="${T===v}" data-ptype="${v}" class="${T===v?'on':''}">${ic}<span>${l}</span></button>`).join('')}</div>
       ${catBlock}
       ${head('Contact')}
       ${phone('phone',G()?'Owner mobile *':'Mobile number *','You sign in with this number.')}
@@ -1931,7 +1942,7 @@ SCREENS.p_register = async (el) => {
       ${D.same_number?'':(G()?half(phone('shop_phone','Shop mobile *'),phone('whatsapp','WhatsApp *')):phone('whatsapp','WhatsApp number *'))}
       ${F('password','Create password *',`<div class="input"><input id="password" data-k="password" value="${val('password')}" type="${D.showpw?'text':'password'}" autocomplete="new-password" placeholder="Min 6 characters"/><button type="button" class="preg-eye" id="pweye" aria-label="${D.showpw?'Hide':'Show'} password">${D.showpw?'Hide':'Show'}</button></div>`)}
       ${head('Location')}
-      <button type="button" class="btn sm ghost block preg-gps" id="pgloc">📍 ${D.maps_url?'Location added — update from my current location':'Use my current location (fills the fields below)'}</button>
+      <button type="button" class="preg-gps ${D.maps_url?'done':''}" id="pgloc">${D.maps_url?PI.check:PI.pin}<span><b>${D.maps_url?'Location added':'Use my current location'}</b><small>${D.maps_url?'Tap to update from where you are now':'Fills district, local body and address for you'}</small></span></button>
       ${sel('district','District *',opt.districts,'Choose district')}
       ${pick('local_body_id','Panchayat / Municipality / Corporation *',lb?`${lb.name} ${lb.type}`:'',D.district?'Choose your local body':'Choose district first',!D.district)}
       ${half(pick('locality','Locality / place *',D.locality===PREG_OTHER?'Other':D.locality,lb?'Choose locality':'Choose local body first',!lb),
@@ -1948,7 +1959,7 @@ SCREENS.p_register = async (el) => {
       ${sect('about',G()?'About your shop':'About your service','Optional',`${ta('description','Description','A line customers will see')}${G()?inp('year_established','Year of establishment','type="number" inputmode="numeric" min="1900" max="'+new Date().getFullYear()+'" placeholder="e.g. 2012"'):''}${inp('email','Email address','type="email" autocomplete="email" placeholder="you@example.com"')}`)}`;
   };
   const step2=()=>`
-      <p class="preg-note">${gi('shield')} All optional — documents help us verify you faster.</p>
+      <p class="preg-note">${PI.doc}<span>Everything on this step is optional. Adding documents helps us verify your shop faster.</span></p>
       ${inp('gstin','GSTIN','maxlength="15" style="text-transform:uppercase" placeholder="15-character GST number"')}
       ${G()?inp('fssai','FSSAI licence no.','maxlength="14" placeholder="For food businesses"'):''}
       ${inp('trade_license','Trade licence no.','placeholder="Panchayat / municipality licence"')}
@@ -1967,10 +1978,10 @@ SCREENS.p_register = async (el) => {
     return `
       <div class="field" data-f="plan_id"><label>Choose a plan</label><div class="preg-plans">${plans.map(p=>{ const trial=p.id===tr.plan_id; const full=trial&&!tr.available;
         return `<button type="button" class="preg-plan ${D.plan_id==p.id?'on':''} ${trial?'trial':''}" data-plan="${p.id}" ${full?'disabled':''}>
-          <b>${esc(p.name)}${trial?` <span class="preg-i" role="button" tabindex="0" data-info aria-label="About the free trial">ⓘ</span>`:''}</b>
+          <b>${esc(p.name)}${trial?` <span class="preg-i" role="button" tabindex="0" data-info aria-label="About the free trial">${PI.info}</span>`:''}</b>
           <span>${trial?'₹0 · 3 months':Number(p.price)?'₹'+Number(p.price).toLocaleString('en-IN')+(p.period?' / '+esc(p.period):''):'Free'}</span>
           <small>${trial?(full?'All 1,000 trial spots are taken':'for the first 1,000 registrations'):esc(p.tagline||'')}</small></button>`; }).join('')}</div>
-        ${D.showInfo?`<p class="preg-disc" role="note">ⓘ The first 1,000 registrations will get 3 months free.</p>`:''}${fe('plan_id')}</div>
+        ${D.showInfo?`<p class="preg-disc" role="note">${PI.info}<span>The first 1,000 registrations will get 3 months free.</span></p>`:''}${fe('plan_id')}</div>
       <div class="preg-card"><div class="preg-ct">${G()?'Shop':'Service'} details <a href="#" data-edit="1">Edit</a></div>${row(G()?'Shop':'Business',D.business_name)}${row('Category',cat)}${row('Sub-category',sub)}${row(G()?'Owner':'Name',D.name)}</div>
       <div class="preg-card"><div class="preg-ct">Contact <a href="#" data-edit="1">Edit</a></div>${row(G()?'Owner mobile':'Mobile',ph(D.phone))}${G()?row('Shop mobile',ph(D.same_number?D.phone:D.shop_phone)):''}${row('WhatsApp',ph(D.same_number?D.phone:D.whatsapp))}</div>
       <div class="preg-card"><div class="preg-ct">Location <a href="#" data-edit="1">Edit</a></div>${row('District',D.district)}${row(lb?lb.type:'Local body',lb&&lb.name)}${row('Locality',D.locality===PREG_OTHER||(lb&&lb.wards===0)?D.locality_other:D.locality)}${row('Local Link area',areaName(D.area_id))}${row('Map location',D.maps_url?'Added':'')}</div>
@@ -2004,9 +2015,11 @@ SCREENS.p_register = async (el) => {
   const draw=()=>{
     const n=PREG_STEPS.length, s=D.step, ml=gtLang()==='ml';
     el.innerHTML=`<div class="auth-wrap preg">
-      <div class="row" style="gap:10px;align-items:center"><button class="tb-btn" id="pgb" aria-label="Back">${I.back}</button><div style="flex:1;min-width:0"><b style="font-size:16px">${G()?'Register your shop':'Register your service'}</b><div class="muted" style="font-size:12px">Step ${s} of ${n} · ${PREG_STEPS[s-1]} · about 1 minute</div></div>
+      <div class="preg-top"><button class="tb-btn" id="pgb" aria-label="Back">${I.back}</button><span class="preg-brand">${logoMark(22)}<span>Local Link Partner</span></span>
         <div class="preg-lang notranslate" translate="no" role="group" aria-label="Language"><button type="button" data-lang="en" class="${ml?'':'on'}">EN</button><button type="button" data-lang="ml" class="${ml?'on':''}">മലയാളം</button></div></div>
-      <div class="preg-steps" aria-hidden="true">${PREG_STEPS.map((nm,i)=>`<i class="${i+1<s?'done':i+1===s?'on':''}"><span>${i+1<s?'✓':i+1}</span><em>${nm}</em></i>`).join('')}</div>
+      <div class="preg-hero"><span class="preg-eyebrow">Step ${s} of ${n}</span><h1>${s===1?(G()?'Tell us about your shop':'Tell us about your service'):s===2?'Documents':'Review and submit'}</h1>
+        <p>${s===1?'It takes about a minute. You can add photos and timings later.':s===2?'Optional. Skip this step if you don’t have them handy.':'Check your details, pick a plan and send it for approval.'}</p></div>
+      <div class="preg-prog" role="progressbar" aria-valuemin="1" aria-valuemax="${n}" aria-valuenow="${s}" aria-label="Step ${s} of ${n}">${PREG_STEPS.map((nm,i)=>`<div class="${i+1<s?'done':i+1===s?'on':''}"><i></i><span>${nm}</span></div>`).join('')}</div>
       <div class="preg-body" id="pgbody">${s===1?step1():s===2?step2():step3()}</div>
       <div id="pgerr" class="preg-err" role="alert" hidden></div>
       <div class="preg-foot">${s===2?`<button class="btn ghost" id="pgskip">Skip</button>`:''}<button class="btn block" id="pgnext">${s<n?'Continue':'Submit for approval'}</button></div>
@@ -2054,7 +2067,7 @@ SCREENS.p_register = async (el) => {
     el.querySelectorAll('[data-photo]').forEach(f=>f.onchange=async()=>{ sync(); const file=f.files&&f.files[0]; if(!file) return;
       try{ D[f.dataset.photo]=await readImageFile(file,1000); draw(); }catch(e){ toast('Could not read that image — try another photo'); } });
     const gl=$('#pgloc'); if(gl) gl.onclick=()=>{ sync(); if(!navigator.geolocation) return toast('Location not available on this device');
-      gl.disabled=true; gl.textContent='📍 Finding your location…';
+      gl.disabled=true; gl.querySelector('b').textContent='Finding your location…';
       navigator.geolocation.getCurrentPosition(async p=>{ const lat=p.coords.latitude, lng=p.coords.longitude; D.lat=lat; D.lng=lng; D.maps_url=`https://www.google.com/maps?q=${lat.toFixed(6)},${lng.toFixed(6)}`;
         try{ const r=await api(`/geo/reverse?lat=${lat}&lng=${lng}`);
           if(r.address&&!D.address) D.address=r.address; if(r.pincode&&!D.pincode) D.pincode=r.pincode;
@@ -2063,7 +2076,7 @@ SCREENS.p_register = async (el) => {
           toast(r.local_body_id?'Address filled from your location':'Address filled — please choose your local body');
         }catch(e){ toast(e.message||'Location added — please fill the address'); }
         autoArea(); D.err={}; draw(); },
-        ()=>{ gl.disabled=false; gl.textContent='📍 Use my current location (fills the fields below)'; toast('Could not get your location — please allow location access or fill the fields'); },{enableHighAccuracy:true,timeout:12000}); };
+        ()=>{ gl.disabled=false; gl.querySelector('b').textContent='Use my current location'; toast('Could not get your location — please allow location access or fill the fields'); },{enableHighAccuracy:true,timeout:12000}); };
     const pl=$('#pglogin'); if(pl) pl.onclick=(e)=>{ e.preventDefault(); back(); };
     $('#pgb').onclick=()=>{ sync(); if(D.step>1){ D.step--; draw(); } else back(); };
     const showErr=(e,m)=>{ D.err=e; draw(); const first=el.querySelector('.field.bad,[data-f].bad'); const x=$('#pgerr'); x.textContent=m||'Please fix the highlighted fields.'; x.hidden=false;
@@ -2079,7 +2092,7 @@ SCREENS.p_register = async (el) => {
         ['step','err','open','showpw','showInfo','t0'].forEach(k=>delete body[k]);
         const r=await api('/partner/register',{method:'POST',body});
         token=r.token; me=r.user; localStorage.setItem('ll_token',token); localStorage.setItem('ll_user',JSON.stringify(me));
-        pregDraft=null; toast('Submitted — your shop is under review'); nav.partner=[{name:'p_dash'}]; routeRender();
+        pregDraft=null; toast('Submitted for review'); nav.partner=[{name:'p_dash'}]; routeRender();
       }catch(x){ btn.disabled=false; btn.textContent='Submit for approval'; const d=x.data||{};
         if(typeof d.step==='number'&&d.step!==D.step) D.step=d.step; if(d.field==='email'||d.field==='year_established') D.open.about=true;
         showErr(d.field?{[d.field]:x.message}:{}, x.message); }
