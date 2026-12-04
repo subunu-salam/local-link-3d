@@ -1785,3 +1785,10 @@ body{top:0!important}.goog-text-highlight{background:none!important;box-shadow:n
 .pk-list button.on{background:rgba(12,143,130,.1);color:#0B5A55}
 .pk-list button:hover{background:rgba(12,143,130,.06)}
 .preg-hd .preg-brand>svg,.preg-hd .preg-brand>span:first-child:not(:last-child){background:#fff;border-radius:9px;padding:4px;box-sizing:content-box;box-shadow:0 4px 12px -4px rgba(0,0,0,.25)}
+/* header art: a route between local stops ending at a Local Link pin (replaces the pulsing dot) */
+.preg-hd-bg i:nth-child(3){display:none}
+.preg-hd-map{position:absolute;right:-6px;top:58px;width:200px;height:auto;opacity:.95;pointer-events:none}
+.preg-hd-map g{filter:drop-shadow(0 6px 10px rgba(0,0,0,.25));animation:pgPin 3.2s ease-in-out infinite;transform-box:fill-box}
+@keyframes pgPin{50%{translate:0 -4px}}
+@media (prefers-reduced-motion:reduce){.preg-hd-map g{animation:none}}
+@media (max-width:360px){.preg-hd-map{width:160px;top:70px}}
