@@ -26,7 +26,12 @@ app.get('/api/health', (_req, res) => res.json({ ok: true, persistent: PERSISTEN
   storage: PERSISTENT ? 'turso' : (process.env.VERCEL ? 'temporary (/tmp on each serverless instance — data is lost)' : 'local file'),
   host: process.env.VERCEL ? 'vercel' : (process.env.RENDER ? 'render' : 'local'),
   businesses: db.prepare('SELECT COUNT(*) c FROM businesses').get().c,
-  self_registered: db.prepare("SELECT COUNT(*) c FROM businesses WHERE source='self'").get().c }));
+  self_registered: db.prepare("SELECT COUNT(*) c FROM businesses WHERE source='self'").get().c,
+  ...(_req.query.diag ? (()=>{ const q=(sql)=>{ try{ return db.prepare(sql).all(); }catch(e){ return 'ERR '+e.message; } };
+    return { by_status:q("SELECT status, COUNT(*) c FROM businesses GROUP BY status"),
+      joined:q("SELECT COUNT(*) c FROM businesses b JOIN categories c ON c.id=b.category_id"),
+      categories:q("SELECT id, slug FROM categories ORDER BY id"), biz_cats:q("SELECT category_id, COUNT(*) c FROM businesses GROUP BY category_id"),
+      featured:q("SELECT featured, COUNT(*) c FROM businesses GROUP BY featured"), cols:q("SELECT name, dflt_value FROM pragma_table_info('businesses') WHERE name IN ('status','source','featured')") }; })() : {}) }));
 app.use(attachUser);
 
 // Ensure DB has data (self-seeds on first boot / after an ephemeral reset)
