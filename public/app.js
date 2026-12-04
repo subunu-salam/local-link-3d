@@ -1823,7 +1823,18 @@ SCREENS.p_login = (el) => renderLogin(el, 'partner');
    2 Documents (optional) · 3 Review & submit (plan incl. Free Trial).
    Location fields are fixed lists from the State Election Commission's LSGI data
    (district → corporation / municipality / panchayat → ward/locality). */
-const PREG_STEPS=['Shop details','Documents','Review & submit'];
+const PREG_STEPS=['Business details','Documents','Review & submit'];
+const _pi=(d)=>`<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const PI={
+  store:_pi('<path d="M3.5 9.5 5 4.5h14l1.5 5"/><path d="M4.5 9.5v10h15v-10"/><path d="M3.5 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0"/><path d="M10 19.5v-5h4v5"/>'),
+  tool:_pi('<path d="M14.7 6.3a4 4 0 0 0 5 5L12 19a2.1 2.1 0 0 1-3-3l7.7-7.7"/><path d="M14.7 6.3 17 4"/>'),
+  pin:_pi('<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21Z"/><circle cx="12" cy="9.5" r="2.5"/>'),
+  camera:_pi('<path d="M4 8h3l2-3h6l2 3h3v11H4Z"/><circle cx="12" cy="13" r="3.5"/>'),
+  info:_pi('<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5h.01"/>'),
+  chev:_pi('<path d="m6 9 6 6 6-6"/>'),
+  check:_pi('<path d="m5 12.5 4.5 4.5L19 7.5"/>'),
+  doc:_pi('<path d="M7 3h7l5 5v13H7Z"/><path d="M14 3v5h5"/>'),
+};
 const PREG_OTHER='Other';
 let pregDraft=null;
 const pregCache={ lb:{}, loc:{} };
@@ -1858,7 +1869,7 @@ function pregPicker({ title, items, value, onPick, other=true, placeholder='Sear
   paint(); const on=box.querySelector('.on'); if(on) on.scrollIntoView({block:'center'});
 }
 SCREENS.p_register = async (el) => {
-  if(!pregDraft) pregDraft={ step:1, partner_type:'goods', same_number:true, payment_methods:['cash'], delivery_mode:'pickup_delivery', delivery_radius_km:3,
+  if(!pregDraft) pregDraft={ step:1, partner_type:'service', same_number:true, payment_methods:['cash'], delivery_mode:'pickup_delivery', delivery_radius_km:3,
     open_time:'09:00', close_time:'21:00', plan_id:null, weekly_holiday:'None', available_days:['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'],
     home_service:'', onsite_service:'', emergency_service:'', appointment_required:'', open:{}, err:{}, t0:0 };
   const D=pregDraft;
@@ -1873,16 +1884,16 @@ SCREENS.p_register = async (el) => {
   const inp=(id,label,attrs='',hint='')=>F(id,label,`<div class="input"><input id="${id}" data-k="${id}" value="${val(id)}" ${attrs}/></div>`,hint);
   const ta=(id,label,ph)=>F(id,label,`<div class="input"><textarea id="${id}" data-k="${id}" rows="2" placeholder="${ph}">${val(id)}</textarea></div>`);
   const sel=(id,label,opts,ph,attrs='')=>F(id,label,`<div class="input"><select id="${id}" data-k="${id}" ${attrs}><option value="">${ph}</option>${opts.map(o=>{ const [v,l]=Array.isArray(o)?o:[o,o]; return `<option value="${esc(String(v))}" ${String(D[id]??'')===String(v)?'selected':''}>${esc(l)}</option>`; }).join('')}</select></div>`);
-  const pick=(id,label,shown,ph,disabled)=>F(id,label,`<button type="button" class="input pk-btn ${shown?'':'ph'}" data-pick="${id}" ${disabled?'disabled':''} aria-haspopup="dialog"><span>${esc(shown||ph)}</span><i aria-hidden="true">▾</i></button>`);
+  const pick=(id,label,shown,ph,disabled)=>F(id,label,`<button type="button" class="input pk-btn ${shown?'':'ph'}" data-pick="${id}" ${disabled?'disabled':''} aria-haspopup="dialog"><span>${esc(shown||ph)}</span><i aria-hidden="true">${PI.chev}</i></button>`);
   const other=(k,label,ph)=>inp(k,label,`placeholder="${ph}" maxlength="60"`,'We review these and add missing ones to the list.');
   const phone=(id,label,hint)=>F(id,label,`<div class="input preg-tel"><span class="cc" translate="no">+91</span><input id="${id}" data-k="${id}" value="${val(id)}" type="tel" inputmode="numeric" autocomplete="${id==='phone'?'tel-national':'off'}" placeholder="10-digit mobile number" data-tel/></div>`,hint);
   const half=(a,b)=>`<div class="row" style="gap:10px"><div style="flex:1;min-width:0">${a}</div><div style="flex:1;min-width:0">${b}</div></div>`;
   const yn=(k,label)=>`<div class="field"><label>${label}</label><div class="preg-seg">${[['yes','Yes'],['no','No']].map(([v,l])=>`<button type="button" data-yn="${k}" data-v="${v}" class="${D[k]===v?'on':''}">${l}</button>`).join('')}</div></div>`;
   const photo=(k,label)=>`<div class="field"><label>${label}</label>
-    <label class="preg-photo sm ${D[k]?'has':''}">${D[k]?`<img src="${D[k]}" alt=""/>`:`<span>📷</span><em>Tap to add</em>`}<input type="file" accept="image/*" data-photo="${k}" hidden/></label>
+    <label class="preg-photo sm ${D[k]?'has':''}">${D[k]?`<img src="${D[k]}" alt=""/>`:`<span>${PI.camera}</span><em>Add photo</em>`}<input type="file" accept="image/*" data-photo="${k}" hidden/></label>
     ${D[k]?`<a href="#" class="preg-photo-x" data-rmphoto="${k}">Remove</a>`:''}</div>`;
   const sect=(key,title,sub,html)=>`<details class="preg-opt" data-open="${key}" ${D.open[key]?'open':''}><summary><b>${title}</b><small>${sub}</small></summary><div class="preg-optb">${html}</div></details>`;
-  const head=(t)=>`<div class="preg-sh">${t}</div>`;
+  const head=(t,n)=>`<div class="preg-sh"><i>${n}</i><span>${t}</span></div>`;
   // ---- data helpers ----
   const goodsCat=()=>opt.categories.find(c=>String(c.id)===String(D.category_id));
   const svcCat=()=>opt.service_categories.find(c=>c.name===D.service_category);
@@ -1904,91 +1915,75 @@ SCREENS.p_register = async (el) => {
       .concat(inD.length?rest.map(a=>({ v:a.id, l:a.name, sub:a.panchayath, group:'Other districts' })):[]); };
   // ---- step bodies ----
   const step1=()=>{
-    const T=D.partner_type;
-    const gc=goodsCat(), sc=svcCat();
-    const catBlock = G() ? `
-      ${inp('business_name','Shop name *','maxlength="100" placeholder="e.g. Fresh Mart Supermarket" autocomplete="organization"')}
-      ${half(sel('category_id','Shop category *',opt.categories.map(c=>[c.id,`${c.icon||''} ${c.name}`]).concat([[PREG_OTHER,'Other']]),'Choose category'),
-             D.category_id===PREG_OTHER?other('category_other','Your category *','e.g. Florist')
-               :sel('subcategory','Sub-category *',(gc?gc.subs:[]).concat([PREG_OTHER]),gc?'Choose sub-category':'Choose category first',gc?'':'disabled'))}
-      ${D.category_id!==PREG_OTHER&&D.subcategory===PREG_OTHER?other('subcategory_other','Your sub-category *','e.g. Organic store'):''}
-      ${D.category_id===PREG_OTHER?other('subcategory_other','What do you sell? (optional)','e.g. Flowers & bouquets'):''}
-      ${inp('name','Owner name *','autocomplete="name" maxlength="80" placeholder="As on your ID" data-name')}`
-    : `
-      ${inp('name','Your full name *','autocomplete="name" maxlength="80" placeholder="As on your ID" data-name')}
-      ${inp('business_name','Business / company name','maxlength="100" placeholder="If applicable" autocomplete="organization"')}
-      ${half(sel('service_category','Service category *',opt.service_categories.map(c=>[c.name,`${c.icon} ${c.name}`]).concat([[PREG_OTHER,'Other']]),'Choose category'),
-             D.service_category===PREG_OTHER?other('category_other','Your category *','e.g. Pest control')
-               :sel('service_subcategory','Sub-category *',(sc?sc.subs:[]).concat([PREG_OTHER]),sc?'Choose sub-category':'Choose category first',sc?'':'disabled'))}
-      ${D.service_category!==PREG_OTHER&&D.service_subcategory===PREG_OTHER?other('subcategory_other','Your service *','e.g. Upholstery repair'):''}`;
-    const lb=lbSel();
+    const sc=svcCat(), lb=lbSel();
+    const catShown=D.service_category===PREG_OTHER?'Other':D.service_category;
+    const subShown=D.service_subcategory===PREG_OTHER?'Other':D.service_subcategory;
     return `
-      <div class="preg-seg preg-kind" role="tablist">${[['goods','🛍️ Sell goods'],['service','🛠️ Offer a service']].map(([v,l])=>`<button type="button" role="tab" aria-selected="${T===v}" data-ptype="${v}" class="${T===v?'on':''}">${l}</button>`).join('')}</div>
-      ${catBlock}
-      ${head('Contact')}
-      ${phone('phone',G()?'Owner mobile *':'Mobile number *','You sign in with this number.')}
-      <label class="preg-same"><input type="checkbox" id="same_number" ${D.same_number?'checked':''}/> <span>Use the same number for ${G()?'shop mobile and WhatsApp':'WhatsApp'}</span></label>
-      ${D.same_number?'':(G()?half(phone('shop_phone','Shop mobile *'),phone('whatsapp','WhatsApp *')):phone('whatsapp','WhatsApp number *'))}
+      ${head('Your business','1')}
+      ${inp('business_name','Business / shop name','maxlength="100" placeholder="e.g. Anil Electricals" autocomplete="organization"','Leave blank if you work under your own name.')}
+      ${pick('service_category','Main category *',catShown,'Choose a category')}
+      ${D.service_category===PREG_OTHER?other('category_other','Your category *','e.g. Pest control'):''}
+      ${D.service_category&&D.service_category!==PREG_OTHER?pick('service_subcategory','Sub-category *',subShown,'Choose a sub-category'):''}
+      ${(D.service_subcategory===PREG_OTHER&&D.service_category!==PREG_OTHER)?other('subcategory_other','Describe your service *','e.g. Inverter repair'):''}
+      ${inp('name','Owner name *','autocomplete="name" maxlength="80" placeholder="As on your ID" data-name')}
+      ${head('Contact','2')}
+      ${phone('phone','Owner mobile *','You will sign in with this number.')}
+      <label class="preg-same"><input type="checkbox" id="same_number" ${D.same_number?'checked':''}/> <span>Use the same number for business mobile and WhatsApp</span></label>
+      ${D.same_number?'':half(phone('shop_phone','Business mobile *'),phone('whatsapp','WhatsApp *'))}
       ${F('password','Create password *',`<div class="input"><input id="password" data-k="password" value="${val('password')}" type="${D.showpw?'text':'password'}" autocomplete="new-password" placeholder="Min 6 characters"/><button type="button" class="preg-eye" id="pweye" aria-label="${D.showpw?'Hide':'Show'} password">${D.showpw?'Hide':'Show'}</button></div>`)}
-      ${head('Location')}
-      <button type="button" class="btn sm ghost block preg-gps" id="pgloc">📍 ${D.maps_url?'Location added — update from my current location':'Use my current location (fills the fields below)'}</button>
+      ${head('Location','3')}
+      <button type="button" class="preg-gps ${D.maps_url?'done':''}" id="pgloc">${D.maps_url?PI.check:PI.pin}<span><b>${D.maps_url?'Location added':'Use my current location'}</b><small>${D.maps_url?'Tap to update from where you are now':'Fills district, local body and address for you'}</small></span></button>
       ${sel('district','District *',opt.districts,'Choose district')}
       ${pick('local_body_id','Panchayat / Municipality / Corporation *',lb?`${lb.name} ${lb.type}`:'',D.district?'Choose your local body':'Choose district first',!D.district)}
       ${half(pick('locality','Locality / place *',D.locality===PREG_OTHER?'Other':D.locality,lb?'Choose locality':'Choose local body first',!lb),
              pick('area_id','Nearest Local Link area *',areaName(D.area_id),'Choose area'))}
       ${D.locality===PREG_OTHER||(lb&&lb.wards===0)?other('locality_other','Your locality *','e.g. Pantheerankavu'):''}
-      ${ta('address',G()?'Shop address':'Address','Building, street — filled from your location')}
+      ${ta('address','Address','Building, street — filled from your location')}
       ${half(inp('pincode','Pincode','inputmode="numeric" maxlength="6" placeholder="673571"'),inp('landmark','Nearby landmark','placeholder="Near…"'))}
-      ${G()?sect('hours','Shop timings','Optional',`${half(F('open_time','Opening time',`<div class="input"><input id="open_time" data-k="open_time" type="time" value="${val('open_time')}"/></div>`),F('close_time','Closing time',`<div class="input"><input id="close_time" data-k="close_time" type="time" value="${val('close_time')}"/></div>`))}${sel('weekly_holiday','Weekly holiday',['None',...days],'Choose')}`)
-        :sect('hours','Availability & service details','Optional',`<div class="field"><label>Available days</label><div class="pay-set">${days.map(d=>`<label class="paychk"><input type="checkbox" data-day="${d}" ${D.available_days.includes(d)?'checked':''}/> <span>${d.slice(0,3)}</span></label>`).join('')}</div></div>
-          ${half(F('open_time','Starting time',`<div class="input"><input id="open_time" data-k="open_time" type="time" value="${val('open_time')}"/></div>`),F('close_time','Closing time',`<div class="input"><input id="close_time" data-k="close_time" type="time" value="${val('close_time')}"/></div>`))}
-          ${inp('experience_years','Years of experience','type="number" inputmode="numeric" min="0" max="70" placeholder="e.g. 5"')}
+      ${sect('hours','Timings & availability','Optional',`<div class="field"><label>Available days</label><div class="preg-days">${days.map(d=>`<label><input type="checkbox" data-day="${d}" ${D.available_days.includes(d)?'checked':''}/><span>${d.slice(0,3)}</span></label>`).join('')}</div></div>
+          ${half(F('open_time','Opening time',`<div class="input"><input id="open_time" data-k="open_time" type="time" value="${val('open_time')}"/></div>`),F('close_time','Closing time',`<div class="input"><input id="close_time" data-k="close_time" type="time" value="${val('close_time')}"/></div>`))}
+          ${sel('weekly_holiday','Weekly holiday',['None',...days],'Choose')}
           <div class="preg-yn">${yn('home_service','Home service?')}${yn('onsite_service','On-site service?')}${yn('emergency_service','Emergency service?')}${yn('appointment_required','Appointment needed?')}</div>`)}
-      ${sect('photos','Photos','Optional — you can add them later',G()?`<div class="preg-ph3">${photo('front_photo','Shop front')}${photo('inside_photo','Inside shop')}${photo('logo','Logo')}</div>`:`<div class="preg-ph3">${photo('logo','Profile photo / logo')}</div>`)}
-      ${sect('about',G()?'About your shop':'About your service','Optional',`${ta('description','Description','A line customers will see')}${G()?inp('year_established','Year of establishment','type="number" inputmode="numeric" min="1900" max="'+new Date().getFullYear()+'" placeholder="e.g. 2012"'):''}${inp('email','Email address','type="email" autocomplete="email" placeholder="you@example.com"')}`)}`;
+      ${sect('photos','Photos','Optional',`<div class="preg-ph3">${photo('front_photo','Front / work')}${photo('inside_photo','Inside')}${photo('logo','Logo / profile')}</div>`)}
+      ${sect('about','About your business','Optional',`${ta('description','Description','What you do, areas you cover, specialities')}${half(inp('experience_years','Years of experience','type="number" inputmode="numeric" min="0" max="70" placeholder="e.g. 5"'),inp('year_established','Year established','type="number" inputmode="numeric" min="1900" max="'+new Date().getFullYear()+'" placeholder="e.g. 2012"'))}${inp('email','Email address','type="email" autocomplete="email" placeholder="you@example.com"')}`)}`;
   };
   const step2=()=>`
-      <p class="preg-note">${gi('shield')} All optional — documents help us verify you faster.</p>
+      <p class="preg-note">${PI.doc}<span>Everything on this step is optional. Adding documents helps us verify your business faster.</span></p>
       ${inp('gstin','GSTIN','maxlength="15" style="text-transform:uppercase" placeholder="15-character GST number"')}
-      ${G()?inp('fssai','FSSAI licence no.','maxlength="14" placeholder="For food businesses"'):''}
       ${inp('trade_license','Trade licence no.','placeholder="Panchayat / municipality licence"')}
-      ${inp('association','Vyapari association / unit','placeholder="e.g. KVVES Kozhikode unit"')}
-      ${G()?`<div class="field"><label>How do customers get orders?</label><div class="preg-seg">${[['pickup','Pickup only'],['delivery','Delivery'],['pickup_delivery','Both']].map(([v,l])=>`<button type="button" data-mode="${v}" class="${D.delivery_mode===v?'on':''}">${l}</button>`).join('')}</div></div>
-      ${D.delivery_mode!=='pickup'?inp('delivery_radius_km','Delivery radius (km)','type="number" min="1" max="25" step="0.5"'):''}`:''}
-      <div class="field"><label>Payments you accept</label><div class="pay-set">${[['cash','Cash'],['card','Card'],['upi','UPI / Online']].map(([v,l])=>`<label class="paychk"><input type="checkbox" data-pm="${v}" ${D.payment_methods.includes(v)?'checked':''}/> <span>${l}</span></label>`).join('')}</div></div>
-      ${D.payment_methods.includes('upi')?inp('upi_id','UPI ID','placeholder="yourstore@okhdfc"'):''}`;
+      ${inp('fssai','FSSAI licence no.','maxlength="14" placeholder="For food and catering businesses"')}
+      ${inp('association','Association / unit','placeholder="e.g. KVVES Kozhikode unit"')}
+      <div class="field"><label>Payments you accept</label><div class="preg-days pay">${[['cash','Cash'],['card','Card'],['upi','UPI / Online']].map(([v,l])=>`<label><input type="checkbox" data-pm="${v}" ${D.payment_methods.includes(v)?'checked':''}/><span>${l}</span></label>`).join('')}</div></div>
+      ${D.payment_methods.includes('upi')?inp('upi_id','UPI ID','placeholder="yourname@okhdfc"'):''}`;
   const step3=()=>{
     const row=(k,v)=>`<div class="preg-rv"><span>${k}</span><b>${v?esc(String(v)):'—'}</b></div>`;
     const lb=lbSel(); const tr=opt.trial||{};
     const plans=opt.plans.slice().sort((a,b)=>(a.id===tr.plan_id?-1:b.id===tr.plan_id?1:0));
-    const cat=G()?(D.category_id===PREG_OTHER?D.category_other:(goodsCat()||{}).name):(D.service_category===PREG_OTHER?D.category_other:D.service_category);
-    const sub=G()?(D.subcategory===PREG_OTHER||D.category_id===PREG_OTHER?D.subcategory_other:D.subcategory):(D.service_subcategory===PREG_OTHER||D.service_category===PREG_OTHER?D.subcategory_other:D.service_subcategory);
+    const cat=D.service_category===PREG_OTHER?D.category_other:D.service_category;
+    const sub=(D.service_subcategory===PREG_OTHER||D.service_category===PREG_OTHER)?D.subcategory_other:D.service_subcategory;
     const ph=v=>v?'+91 '+v:'';
     return `
       <div class="field" data-f="plan_id"><label>Choose a plan</label><div class="preg-plans">${plans.map(p=>{ const trial=p.id===tr.plan_id; const full=trial&&!tr.available;
         return `<button type="button" class="preg-plan ${D.plan_id==p.id?'on':''} ${trial?'trial':''}" data-plan="${p.id}" ${full?'disabled':''}>
-          <b>${esc(p.name)}${trial?` <span class="preg-i" role="button" tabindex="0" data-info aria-label="About the free trial">ⓘ</span>`:''}</b>
+          <b>${esc(p.name)}${trial?` <span class="preg-i" role="button" tabindex="0" data-info aria-label="About the free trial">${PI.info}</span>`:''}</b>
           <span>${trial?'₹0 · 3 months':Number(p.price)?'₹'+Number(p.price).toLocaleString('en-IN')+(p.period?' / '+esc(p.period):''):'Free'}</span>
           <small>${trial?(full?'All 1,000 trial spots are taken':'for the first 1,000 registrations'):esc(p.tagline||'')}</small></button>`; }).join('')}</div>
-        ${D.showInfo?`<p class="preg-disc" role="note">ⓘ The first 1,000 registrations will get 3 months free.</p>`:''}${fe('plan_id')}</div>
-      <div class="preg-card"><div class="preg-ct">${G()?'Shop':'Service'} details <a href="#" data-edit="1">Edit</a></div>${row(G()?'Shop':'Business',D.business_name)}${row('Category',cat)}${row('Sub-category',sub)}${row(G()?'Owner':'Name',D.name)}</div>
-      <div class="preg-card"><div class="preg-ct">Contact <a href="#" data-edit="1">Edit</a></div>${row(G()?'Owner mobile':'Mobile',ph(D.phone))}${G()?row('Shop mobile',ph(D.same_number?D.phone:D.shop_phone)):''}${row('WhatsApp',ph(D.same_number?D.phone:D.whatsapp))}</div>
+        ${D.showInfo?`<p class="preg-disc" role="note">${PI.info}<span>The first 1,000 registrations will get 3 months free.</span></p>`:''}${fe('plan_id')}</div>
+      <div class="preg-card"><div class="preg-ct">Business <a href="#" data-edit="1">Edit</a></div>${row('Name',D.business_name||D.name)}${row('Category',cat)}${row('Sub-category',sub)}${row('Owner',D.name)}</div>
+      <div class="preg-card"><div class="preg-ct">Contact <a href="#" data-edit="1">Edit</a></div>${row('Owner mobile',ph(D.phone))}${row('Business mobile',ph(D.same_number?D.phone:D.shop_phone))}${row('WhatsApp',ph(D.same_number?D.phone:D.whatsapp))}</div>
       <div class="preg-card"><div class="preg-ct">Location <a href="#" data-edit="1">Edit</a></div>${row('District',D.district)}${row(lb?lb.type:'Local body',lb&&lb.name)}${row('Locality',D.locality===PREG_OTHER||(lb&&lb.wards===0)?D.locality_other:D.locality)}${row('Local Link area',areaName(D.area_id))}${row('Map location',D.maps_url?'Added':'')}</div>
-      <div class="preg-card"><div class="preg-ct">Documents <a href="#" data-edit="2">Edit</a></div>${row('GSTIN',D.gstin)}${G()?row('FSSAI',D.fssai):''}${row('Trade licence',D.trade_license)}</div>
+      <div class="preg-card"><div class="preg-ct">Documents <a href="#" data-edit="2">Edit</a></div>${row('GSTIN',D.gstin)}${D.fssai?row('FSSAI',D.fssai):''}${row('Trade licence',D.trade_license)}</div>
       <label class="preg-agree" data-f="agree"><input type="checkbox" id="agree" ${D.agree?'checked':''}/> <span>I confirm these details are correct and agree to the Local Link partner terms.</span></label>${fe('agree')}`;
   };
   // ---- validation (field-level) ----
   const tel=v=>/^\d{10}$/.test(String(v||''));
   const NAME_RE=/^[\p{L}][\p{L}\p{M} .'-]{1,79}$/u;
   const check1=()=>{ const e={};
-    if(G()){ if(!D.business_name) e.business_name='Enter your shop name';
-      if(!D.category_id) e.category_id='Choose a category'; else if(D.category_id===PREG_OTHER){ if(!D.category_other) e.category_other='Type your category'; }
-      else { if(!D.subcategory) e.subcategory='Choose a sub-category'; else if(D.subcategory===PREG_OTHER&&!D.subcategory_other) e.subcategory_other='Type your sub-category'; } }
-    else { if(!D.service_category) e.service_category='Choose a category'; else if(D.service_category===PREG_OTHER){ if(!D.category_other) e.category_other='Type your category'; }
-      else { if(!D.service_subcategory) e.service_subcategory='Choose a sub-category'; else if(D.service_subcategory===PREG_OTHER&&!D.subcategory_other) e.subcategory_other='Type your service'; } }
-    if(!D.name) e.name='Enter the '+(G()?'owner':'your')+' name'; else if(!NAME_RE.test(D.name)) e.name='Name can only contain letters and spaces';
+    if(!D.service_category) e.service_category='Choose a main category'; else if(D.service_category===PREG_OTHER){ if(!D.category_other) e.category_other='Type your category'; }
+    else { if(!D.service_subcategory) e.service_subcategory='Choose a sub-category'; else if(D.service_subcategory===PREG_OTHER&&!D.subcategory_other) e.subcategory_other='Describe your service'; }
+    if(!D.name) e.name='Enter the owner name'; else if(!NAME_RE.test(D.name)) e.name='Name can only contain letters and spaces';
     if(!tel(D.phone)) e.phone='Please enter 10 digit number';
-    if(!D.same_number){ if(G()&&!tel(D.shop_phone)) e.shop_phone='Please enter 10 digit number'; if(!tel(D.whatsapp)) e.whatsapp='Please enter 10 digit number'; }
+    if(!D.same_number){ if(!tel(D.shop_phone)) e.shop_phone='Please enter 10 digit number'; if(!tel(D.whatsapp)) e.whatsapp='Please enter 10 digit number'; }
     if(!D.password||D.password.length<6) e.password='At least 6 characters';
     if(!D.district) e.district='Choose your district';
     else if(!D.local_body_id) e.local_body_id='Choose your local body';
@@ -2004,20 +1999,25 @@ SCREENS.p_register = async (el) => {
   const draw=()=>{
     const n=PREG_STEPS.length, s=D.step, ml=gtLang()==='ml';
     el.innerHTML=`<div class="auth-wrap preg">
-      <div class="row" style="gap:10px;align-items:center"><button class="tb-btn" id="pgb" aria-label="Back">${I.back}</button><div style="flex:1;min-width:0"><b style="font-size:16px">${G()?'Register your shop':'Register your service'}</b><div class="muted" style="font-size:12px">Step ${s} of ${n} · ${PREG_STEPS[s-1]} · about 1 minute</div></div>
-        <div class="preg-lang notranslate" translate="no" role="group" aria-label="Language"><button type="button" data-lang="en" class="${ml?'':'on'}">EN</button><button type="button" data-lang="ml" class="${ml?'on':''}">മലയാളം</button></div></div>
-      <div class="preg-steps" aria-hidden="true">${PREG_STEPS.map((nm,i)=>`<i class="${i+1<s?'done':i+1===s?'on':''}"><span>${i+1<s?'✓':i+1}</span><em>${nm}</em></i>`).join('')}</div>
+      <header class="preg-hd"><div class="preg-hd-bg" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="preg-top"><button class="tb-btn" id="pgb" aria-label="Back">${I.back}</button><span class="preg-brand">${logoMark(24)}<span>Local Link <em>Partner</em></span></span>
+          <div class="preg-lang notranslate" translate="no" role="group" aria-label="Language"><button type="button" data-lang="en" class="${ml?'':'on'}">EN</button><button type="button" data-lang="ml" class="${ml?'on':''}">മലയാളം</button></div></div>
+        <span class="preg-eyebrow">Step ${s} of ${n} · ${PREG_STEPS[s-1]}</span>
+        <h1>${s===1?'Grow with<br>Local Link':s===2?'Documents':'Almost there'}</h1>
+        <p>${s===1?'List your business in about a minute and reach customers near you.':s===2?'Optional — skip if you don’t have them handy.':'Check your details, pick a plan and send it for approval.'}</p>
+        <div class="preg-prog" role="progressbar" aria-valuemin="1" aria-valuemax="${n}" aria-valuenow="${s}" aria-label="Step ${s} of ${n}">${PREG_STEPS.map((nm,i)=>`<div class="${i+1<s?'done':i+1===s?'on':''}"><i></i></div>`).join('')}</div>
+      </header>
+      <div class="preg-sheet">
       <div class="preg-body" id="pgbody">${s===1?step1():s===2?step2():step3()}</div>
       <div id="pgerr" class="preg-err" role="alert" hidden></div>
       <div class="preg-foot">${s===2?`<button class="btn ghost" id="pgskip">Skip</button>`:''}<button class="btn block" id="pgnext">${s<n?'Continue':'Submit for approval'}</button></div>
       ${s===1?`<p style="font-size:13px;text-align:center;margin-top:12px;color:var(--body)">Already a partner? <a href="#" id="pglogin" style="color:var(--primary);font-weight:700">Sign in</a></p>`:''}
-      <div style="flex:1"></div></div>`;
+      </div><div style="flex:1"></div></div>`;
     const sync=()=>{ el.querySelectorAll('[data-k]').forEach(i=>{ D[i.dataset.k]=i.value.trim(); }); const ag=$('#agree'); if(ag) D.agree=ag.checked; const sm=$('#same_number'); if(sm) D.same_number=sm.checked;
       el.querySelectorAll('details[data-open]').forEach(d=>{ D.open[d.dataset.open]=d.open; }); };
     const touch=()=>{ if(!D.t0) D.t0=Date.now(); };
     el.addEventListener('input',touch,{once:true}); el.addEventListener('click',touch,{once:true});
     const on=(q,fn)=>el.querySelectorAll(q).forEach(b=>b.onclick=async(e)=>{ e.preventDefault(); sync(); await fn(b); draw(); });
-    on('[data-ptype]',b=>{ if(D.partner_type!==b.dataset.ptype){ D.partner_type=b.dataset.ptype; D.err={}; } });
     on('[data-yn]',b=>{ D[b.dataset.yn]=D[b.dataset.yn]===b.dataset.v?'':b.dataset.v; });
     on('[data-mode]',b=>{ D.delivery_mode=b.dataset.mode; });
     on('[data-plan]',b=>{ D.plan_id=Number(b.dataset.plan); delete D.err.plan_id; });
@@ -2043,6 +2043,12 @@ SCREENS.p_register = async (el) => {
       if(k==='locality'){ try{ await loadLoc(D.local_body_id); }catch(e){ return toast(e.message); }
         pregPicker({ title:'Locality / place', placeholder:'Search localities', value:D.locality, items:locs(),
           onPick:v=>{ D.locality=v; delete D.err.locality; autoArea(); draw(); } }); }
+      if(k==='service_category') pregPicker({ title:'Main category', placeholder:'Search categories', value:D.service_category,
+          items:opt.service_categories.map(c=>({ v:c.name, l:c.name, sub:c.subs.filter(x=>x!==PREG_OTHER).join(' · ') })),
+          onPick:v=>{ if(v!==D.service_category){ D.service_category=v; D.service_subcategory=''; D.subcategory_other=''; D.category_other=''; } delete D.err.service_category;
+            draw(); const sc=svcCat(); if(sc) setTimeout(()=>{ const b=el.querySelector('[data-pick="service_subcategory"]'); if(b) b.click(); },180); } });
+      if(k==='service_subcategory'){ const sc=svcCat(); if(sc) pregPicker({ title:sc.name, placeholder:'Search', value:D.service_subcategory,
+          items:sc.subs.filter(x=>x!==PREG_OTHER), onPick:v=>{ D.service_subcategory=v; delete D.err.service_subcategory; draw(); } }); }
       if(k==='area_id') pregPicker({ title:'Nearest Local Link area', placeholder:'Search areas', other:false, value:D.area_id, items:areaItems(),
           onPick:v=>{ D.area_id=Number(v); delete D.err.area_id; draw(); } }); });
     // live input rules: digits only for phones (+91 is fixed), letters only for names
@@ -2054,7 +2060,7 @@ SCREENS.p_register = async (el) => {
     el.querySelectorAll('[data-photo]').forEach(f=>f.onchange=async()=>{ sync(); const file=f.files&&f.files[0]; if(!file) return;
       try{ D[f.dataset.photo]=await readImageFile(file,1000); draw(); }catch(e){ toast('Could not read that image — try another photo'); } });
     const gl=$('#pgloc'); if(gl) gl.onclick=()=>{ sync(); if(!navigator.geolocation) return toast('Location not available on this device');
-      gl.disabled=true; gl.textContent='📍 Finding your location…';
+      gl.disabled=true; gl.querySelector('b').textContent='Finding your location…';
       navigator.geolocation.getCurrentPosition(async p=>{ const lat=p.coords.latitude, lng=p.coords.longitude; D.lat=lat; D.lng=lng; D.maps_url=`https://www.google.com/maps?q=${lat.toFixed(6)},${lng.toFixed(6)}`;
         try{ const r=await api(`/geo/reverse?lat=${lat}&lng=${lng}`);
           if(r.address&&!D.address) D.address=r.address; if(r.pincode&&!D.pincode) D.pincode=r.pincode;
@@ -2063,7 +2069,7 @@ SCREENS.p_register = async (el) => {
           toast(r.local_body_id?'Address filled from your location':'Address filled — please choose your local body');
         }catch(e){ toast(e.message||'Location added — please fill the address'); }
         autoArea(); D.err={}; draw(); },
-        ()=>{ gl.disabled=false; gl.textContent='📍 Use my current location (fills the fields below)'; toast('Could not get your location — please allow location access or fill the fields'); },{enableHighAccuracy:true,timeout:12000}); };
+        ()=>{ gl.disabled=false; gl.querySelector('b').textContent='Use my current location'; toast('Could not get your location — please allow location access or fill the fields'); },{enableHighAccuracy:true,timeout:12000}); };
     const pl=$('#pglogin'); if(pl) pl.onclick=(e)=>{ e.preventDefault(); back(); };
     $('#pgb').onclick=()=>{ sync(); if(D.step>1){ D.step--; draw(); } else back(); };
     const showErr=(e,m)=>{ D.err=e; draw(); const first=el.querySelector('.field.bad,[data-f].bad'); const x=$('#pgerr'); x.textContent=m||'Please fix the highlighted fields.'; x.hidden=false;
@@ -2079,7 +2085,7 @@ SCREENS.p_register = async (el) => {
         ['step','err','open','showpw','showInfo','t0'].forEach(k=>delete body[k]);
         const r=await api('/partner/register',{method:'POST',body});
         token=r.token; me=r.user; localStorage.setItem('ll_token',token); localStorage.setItem('ll_user',JSON.stringify(me));
-        pregDraft=null; toast('Submitted — your shop is under review'); nav.partner=[{name:'p_dash'}]; routeRender();
+        pregDraft=null; toast('Submitted for review'); nav.partner=[{name:'p_dash'}]; routeRender();
       }catch(x){ btn.disabled=false; btn.textContent='Submit for approval'; const d=x.data||{};
         if(typeof d.step==='number'&&d.step!==D.step) D.step=d.step; if(d.field==='email'||d.field==='year_established') D.open.about=true;
         showErr(d.field?{[d.field]:x.message}:{}, x.message); }
