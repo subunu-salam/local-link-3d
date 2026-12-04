@@ -1688,3 +1688,11 @@ body[data-app="partner"] .grid2{gap:8px !important}
 .ad-bi b{font-size:13.5px;color:var(--ink)}.ad-bi span{font-size:12.5px;color:var(--body)}.ad-bi small{font-size:11px;color:var(--muted)}
 .ad-bi.unread{background:color-mix(in srgb,var(--primary) 9%,transparent)}.ad-bi.unread b::before{content:"● ";color:var(--primary)}
 @keyframes pku{from{transform:translateY(10px);opacity:0}}@keyframes pkf{from{opacity:0}}
+
+/* emoji → line icon replacements */
+.emo{display:inline-block;width:1.05em;height:1.05em;vertical-align:-.16em;flex:none}
+.emo-w{display:contents}
+.emo{color:var(--primary,#0C8F82)}
+button .emo,.btn .emo,.chip .emo,.pill .emo,.badge .emo,.toast .emo,a .emo,.preg-hd .emo,[class*="hero"] .emo,[class*="banner"] .emo{color:inherit}
+.ad-store{margin:0 0 14px;padding:12px 16px;border-radius:14px;background:#FEF3F2;border:1px solid #FECDCA;color:#7A271A;font-size:13.5px;line-height:1.5}
+.ad-store b{color:#B42318}

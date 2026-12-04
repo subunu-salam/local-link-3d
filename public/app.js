@@ -1,3 +1,76 @@
+/* ---- No-emoji UI: every emoji the app renders (UI strings and database content such as
+   category icons and shop avatars) is swapped for a brand line icon at render time. ---- */
+(()=>{
+  const P={
+    food:'<path d="M3 11h18a9 9 0 0 1-18 0Z"/><path d="M7 7c0-1.5 1-2 1-3.5M12 7c0-1.5 1-2 1-3.5M17 7c0-1.5 1-2 1-3.5"/>',
+    leaf:'<path d="M5 19c0-8 5-14 15-14 0 10-6 15-14 15"/><path d="M5 19 13 11"/>',
+    cart:'<path d="M3 4h2l2.2 10.5h11L21 7H6.2"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/>',
+    store:'<path d="M3.5 9.5 5 4.5h14l1.5 5"/><path d="M4.5 9.5v10h15v-10"/><path d="M3.5 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0"/><path d="M10 19.5v-5h4v5"/>',
+    bag:'<path d="M5 8h14l-1 12H6Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>',
+    gem:'<path d="M6 4h12l3 5-9 11L3 9Z"/><path d="M3 9h18M9 4l3 16 3-16"/>',
+    health:'<rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M12 9.5v6M9 12.5h6M9 6V4h6v2"/>',
+    tool:'<path d="M14.7 6.3a4 4 0 0 0 5 5L12 19a2.1 2.1 0 0 1-3-3l7.7-7.7"/><path d="M14.7 6.3 17 4"/>',
+    bolt:'<path d="M13 3 5 14h6l-1 7 8-11h-6Z"/>',
+    car:'<path d="M5 16l1.5-6h11L19 16M4 16h16v3H4zM7 19v2M17 19v2"/>',
+    truck:'<path d="M3 6h11v10H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/>',
+    device:'<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18h2"/>',
+    spark:'<path d="M12 3l1.8 4.6L18 9l-4.2 1.4L12 15l-1.8-4.6L6 9l4.2-1.4zM19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>',
+    book:'<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2Z"/><path d="M4 19V5"/>',
+    building:'<path d="M3 21h18M5 21V10M19 21V10M9 21V10M15 21V10M2.5 10 12 4l9.5 6"/>',
+    home:'<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+    doc:'<path d="M7 3h7l5 5v13H7Z"/><path d="M14 3v5h5M10 13h6M10 17h4"/>',
+    mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+    sound:'<path d="M4 9h4l5-4v14l-5-4H4Z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/>',
+    mute:'<path d="M4 9h4l5-4v14l-5-4H4Z"/><path d="m17 9 4 6M21 9l-4 6"/>',
+    sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    moon:'<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/>',
+    snow:'<path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7"/>',
+    drop:'<path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11Z"/>',
+    lock:'<rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+    tag:'<path d="M3 12V4h8l10 10-8 8Z"/><circle cx="7.5" cy="8.5" r="1.5"/>',
+    search:'<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>',
+    bell:'<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15Z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+    alert:'<path d="M12 3 2 20h20Z"/><path d="M12 10v4M12 17h.01"/>',
+    globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+    users:'<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14a6 6 0 0 1 3.5 6"/>',
+    box:'<path d="M3 7.5 12 3l9 4.5v9L12 21l-9-4.5Z"/><path d="M3 7.5 12 12l9-4.5M12 12v9"/>',
+    trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+    check:'<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+    brief:'<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5h6v2M3 12h18"/>',
+    clean:'<path d="M14 3 9 13M5 14h9l1 7H4Z"/>',
+    hat:'<path d="M3 17h18M5 17a7 7 0 0 1 14 0M10 6h4v5h-4z"/>',
+    dot:'<circle cx="12" cy="12" r="3.5"/>',
+  };
+  const G={food:'🍛🍚🍗🫓🍔🎂🧁🍵🍰🥚🍽🥟🍞🧂🫘🥥🍪🍲🍮🥩🧈🍢🐟🦐🥐🍕🍜🍝🍳🥘🍱🍤🍖🌮🍟☕🍦🍩🍫🍬🍭🍯🥗🥪🥞🧇🍿🥤🧃🍹🍷',leaf:'🥦🥬🍅🍌🧅🌶🍊🍋🌾🌱🌿🌼🍎🍇🍉🍓🥕🌽🥒🥔🍍🥭🍐🍑🍒🥝🌸🌺🌻🌳🌴🪴',
+    cart:'🛒🧺',store:'🏪🏬',bag:'🛍👗🧥👔👕🥻👖👟👜🧵👠👞🧢👒👓🕶🎒',gem:'💍💎📿⌚',health:'💊⚕🩺🩹🦷🏥🩸🚑🧪💉🩻',tool:'🛠🔧🔩🪚🧱🚧🔨⚙🪛🔌',hat:'👷🏗',bolt:'⚡',
+    car:'🛺🛵🚕🚗🚙🛞🚓🚒🏍🚲🚌🚖',truck:'🚚🚛',device:'📱💻🎧📺🖥📷⌨🖨',spark:'💇💄🧴🧼👰🎉✨💫🎨💪💅🎊🎁🌟⭐',book:'🎓📚🏫✏📖',building:'🏛🏦🏢🏨',home:'🏠🏡',doc:'📰📋🗞📄',
+    mic:'🎙🎤👂',sound:'🔊🔉',mute:'🔇',sun:'☀🌤🌆⛅',moon:'🌙',snow:'❄🧊',drop:'🛢🥛🍶💧',lock:'🔒🔐',tag:'🏷',search:'🔍🔎',bell:'🛎🔔',alert:'⚠🚨',globe:'🌐🗺',users:'🤝👥👋🙏',
+    box:'📦',trash:'🗑',check:'✅✔',brief:'💼',clean:'🧹'};
+  const MAP=new Map(); for(const [k,s] of Object.entries(G)) for(const ch of s) MAP.set(ch,k);
+  const RE=/(?:\p{Extended_Pictographic}|\p{Regional_Indicator})(?:️|‍(?:\p{Extended_Pictographic})|[\u{1F3FB}-\u{1F3FF}])*/gu;
+  const KEEP=new Set(['★','☆','✓','✕','✗','☰','✎','➿','↔','⇄','©','®','™','‼','↩','↪','▶','◀','⏱','ⓘ']);
+  const svg=(k)=>`<svg class="emo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[k]||P.dot}</svg>`;
+  const keyOf=(m)=>MAP.get([...m][0]);
+  const SKIP=/^(SCRIPT|STYLE|TEXTAREA|INPUT|NOSCRIPT|SVG|TITLE|CODE|PRE)$/;
+  function fix(node){
+    const t=node.nodeValue; if(!t||!RE.test(t)) return; RE.lastIndex=0;
+    const par=node.parentNode; if(!par||SKIP.test(par.nodeName)||par.closest&&par.closest('[contenteditable],svg')) return;
+    if(par.nodeName==='OPTION'||par.nodeName==='OPTGROUP'){ node.nodeValue=t.replace(RE,m=>KEEP.has(m)?m:'').replace(/^\s+/,''); return; }
+    let out='',last=0,changed=false;
+    t.replace(RE,(m,i)=>{ if(KEEP.has(m)) return m; changed=true; out+=esc2(t.slice(last,i))+svg(keyOf(m)); last=i+m.length; return m; });
+    if(!changed) return; out+=esc2(t.slice(last));
+    const span=document.createElement('span'); span.className='emo-w'; span.innerHTML=out; par.replaceChild(span,node);
+  }
+  const esc2=s=>s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+  function walk(root){ if(root.nodeType===3) return fix(root); if(root.nodeType!==1||SKIP.test(root.nodeName)) return;
+    const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT); const list=[]; while(w.nextNode()) list.push(w.currentNode); list.forEach(fix);
+    if(root.querySelectorAll) root.querySelectorAll('[placeholder],[title],[aria-label]').forEach(el=>{ for(const a of ['placeholder','title','aria-label']){ const v=el.getAttribute(a); if(v&&RE.test(v)){ RE.lastIndex=0; el.setAttribute(a,v.replace(RE,m=>KEEP.has(m)?m:'').replace(/\s{2,}/g,' ').trim()); } RE.lastIndex=0; } }); }
+  window.deEmoji=walk;
+  const start=()=>{ walk(document.body); new MutationObserver(ms=>{ for(const m of ms){ if(m.type==='characterData') fix(m.target); else m.addedNodes.forEach(walk); } }).observe(document.body,{childList:true,subtree:true,characterData:true}); };
+  if(document.body) start(); else document.addEventListener('DOMContentLoaded',start);
+  const _t=document.title; if(RE.test(_t)){ RE.lastIndex=0; document.title=_t.replace(RE,'').trim(); }
+})();
+
 /* Local Link — SPA frontend (vanilla JS). Talks to the Express API. */
 (() => {
 'use strict';
@@ -2735,6 +2808,9 @@ function renderAdmin(body){
       <div class="adbody" id="adbody"></div></main></div>`;
   const am=$('#a-menu'); if(am) am.onclick=()=>body.querySelector('.side').classList.toggle('show');
   wireAdminBell();
+  // storage health: warn loudly if registrations/approvals are not being saved
+  api('/health').then(h=>{ const m=body.querySelector('.admain'); if(!m||h.persistent||m.querySelector('.ad-store')) return;
+    m.querySelector('.adtop').insertAdjacentHTML('afterend',`<div class="ad-store" role="alert"><b>Data is not being saved.</b> This server is using ${esc(h.storage)}. New registrations, approvals and orders can disappear after a refresh. Connect the Turso database (TURSO_DATABASE_URL and TURSO_AUTH_TOKEN) in the hosting settings to fix this.</div>`); }).catch(()=>{});
   const sbar=body.querySelector('.adtop .searchbar'); const sin=sbar&&sbar.querySelector('input');
   if(sin){ sin.setAttribute('aria-label','Search businesses, users and orders'); sin.placeholder='Search businesses, users, orders…'; sbar.style.position='relative';
     const dd=document.createElement('div'); dd.className='ad-sdd'; dd.hidden=true; sbar.appendChild(dd); let tm=null;
@@ -2777,6 +2853,7 @@ async function renderAdminRoute(){
 let paFilter='pending', paPage=1, paQ='';
 async function renderAdminPartnerApps(el){
   const d = await api(`/admin/partner-applications?status=${paFilter}&page=${paPage}&q=${encodeURIComponent(paQ)}`);
+  d.rows.forEach(r=>{ paRows[r.id]=r; });
   const C=d.counts||{};
   const tone=(s)=>/approv/.test(s)?'open':/pending/.test(s)?'warn':'closed';
   const tabs=[['pending','Pending'],['approved','Approved'],['rejected','Rejected'],['suspended','Suspended'],['all','All']];
@@ -2803,13 +2880,18 @@ async function renderAdminPartnerApps(el){
   const q=$('#paq'); let tm; if(q) q.oninput=()=>{ clearTimeout(tm); tm=setTimeout(()=>{ paQ=q.value.trim(); paPage=1; renderAdminPartnerApps(el).then(()=>{ const x=$('#paq'); if(x){ x.focus(); x.setSelectionRange(x.value.length,x.value.length); } }); },300); };
   el.querySelectorAll('tr[data-paid]').forEach(tr=>{ const go=()=>openPartnerAppDrawer(Number(tr.dataset.paid)); tr.onclick=go; tr.onkeydown=e=>{ if(e.key==='Enter') go(); }; });
 }
+let paRows={};
 async function openPartnerAppDrawer(id){
   document.querySelectorAll('.pa-drawer').forEach(x=>x.remove());
   const host=document.createElement('div'); host.className='pa-drawer'; host.innerHTML=`<div class="pa-dbg"></div><aside class="pa-dp" role="dialog" aria-label="Registration details"><div class="sk" style="height:260px;margin:20px"></div></aside>`;
   document.body.appendChild(host);
   const close=()=>{ host.classList.add('out'); setTimeout(()=>host.remove(),180); document.removeEventListener('keydown',esck); };
   const esck=e=>{ if(e.key==='Escape') close(); }; document.addEventListener('keydown',esck); host.querySelector('.pa-dbg').onclick=close;
-  let r; try{ r=await api('/admin/partner-applications/'+id); }catch(e){ host.querySelector('.pa-dp').innerHTML=errorState(e.message); return; }
+  let r; try{ r=await api('/admin/partner-applications/'+id); }
+  catch(e){ const row=paRows[id];
+    if(!row){ host.querySelector('.pa-dp').innerHTML=errorState(e.message); return; }
+    // the server instance that answered doesn't have this record (storage not shared) — show what the list has
+    r={...row, reg_details:JSON.stringify({district:row.district,local_body:row.local_body,locality:row.locality}), _partial:true}; }
   let x={}; try{ x=JSON.parse(r.reg_details||'{}')||{}; }catch(e){}
   const hm=(m)=>{ m=Number(m||0); const h=Math.floor(m/60), mm=String(m%60).padStart(2,'0'); return `${h%12||12}:${mm} ${h>=12?'PM':'AM'}`; };
   const kv=(k,v)=>`<div class="kv"><span class="kk">${k}</span><span class="vv">${v?esc(String(v)):'—'}</span></div>`;
@@ -2818,6 +2900,7 @@ async function openPartnerAppDrawer(id){
   const photos=[r.cover_url,x.inside_photo,r.logo_url].filter((v,i,a)=>v&&a.indexOf(v)===i);
   host.querySelector('.pa-dp').innerHTML=`<div class="pa-dh"><div><h3>${esc(r.name)}</h3><small class="faint">${r.partner_type==='service'?'Service':'Goods / Products'} · submitted ${esc(fmtWhen(r.created_at))}</small></div><span class="badge ${tone(r.status)}">${esc(r.status)}</span><button class="pk-x" aria-label="Close">✕</button></div>
     <div class="pa-db">
+      ${r._partial?`<p class="pa-flag">Only summary details could be loaded — the server answering this request doesn’t have the full record. This happens when the database isn’t connected; see the warning at the top.</p>`:''}
       ${photos.length?`<div class="preg-thumbs">${photos.map(u=>`<img src="${esc(u)}" alt=""/>`).join('')}</div>`:''}
       <h4>Business</h4><div class="kvgrid">${kv('Category',x.category_other||x.service_category||r.category)}${kv('Sub-category',r.subcategory)}${kv('Plan',r.plan)}
         ${r.partner_type==='service'?kv('Experience',x.experience_years!=null?x.experience_years+' yrs':'')+kv('Home service',Y(x.home_service))+kv('On-site',Y(x.onsite_service))+kv('Emergency',Y(x.emergency_service))+kv('Appointment',Y(x.appointment_required))+kv('Days',(x.available_days||[]).map(d=>d.slice(0,3)).join(', ')):kv('Established',x.year_established)}
