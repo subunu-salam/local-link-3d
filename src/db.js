@@ -34,6 +34,16 @@ export function syncDb() {
   catch (e) { console.warn('⚠️  Turso sync failed (continuing with local copy):', e.message); return false; }
 }
 syncDb();
+// On serverless hosts (Vercel) many short-lived instances each hold their own replica.
+// Pull the latest from Turso before serving a request (at most every SYNC_MS) so a shop
+// registered or approved on one instance is visible on every other instance.
+let _lastSync = Date.now();
+const SYNC_MS = Number(process.env.TURSO_SYNC_MS || 1500);
+export function freshDb() {
+  if (!PERSISTENT || Date.now() - _lastSync < SYNC_MS) return;
+  _lastSync = Date.now(); syncDb();
+}
+export function markSynced() { _lastSync = 0; } // force a pull on the next request (after a write)
 
 try { db.pragma('journal_mode = WAL'); } catch (e) {}
 try { db.pragma('foreign_keys = ON'); } catch (e) {}

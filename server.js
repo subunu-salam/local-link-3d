@@ -3,7 +3,7 @@ import express from 'express';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import { db, seed } from './src/db.js';
+import { db, seed, PERSISTENT, freshDb, syncDb } from './src/db.js';
 import { geminiKey, speak as speakText, transcribe, voiceModels } from './src/voice.js';
 import { login, signToken, publicUser, attachUser, requireAuth, requireRole } from './src/auth.js';
 import { ask } from './src/assistant.js';
@@ -15,6 +15,18 @@ import bcrypt from 'bcryptjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 app.use(express.json({ limit: '6mb' }));
+// keep this instance's database replica current, and push writes back before replying
+app.use('/api', (req, res, next) => {
+  try { freshDb(); } catch (e) {}
+  if (req.method !== 'GET' && PERSISTENT) res.on('finish', () => { try { syncDb(); } catch (e) {} });
+  next();
+});
+// health: tells the team whether data is actually being saved
+app.get('/api/health', (_req, res) => res.json({ ok: true, persistent: PERSISTENT,
+  storage: PERSISTENT ? 'turso' : (process.env.VERCEL ? 'temporary (/tmp on each serverless instance — data is lost)' : 'local file'),
+  host: process.env.VERCEL ? 'vercel' : (process.env.RENDER ? 'render' : 'local'),
+  businesses: db.prepare('SELECT COUNT(*) c FROM businesses').get().c,
+  self_registered: db.prepare("SELECT COUNT(*) c FROM businesses WHERE source='self'").get().c }));
 app.use(attachUser);
 
 // Ensure DB has data (self-seeds on first boot / after an ephemeral reset)
@@ -374,6 +386,9 @@ app.get('/api/businesses/:id', (req, res) => {
   const b = db.prepare(`SELECT b.*, c.name AS category_name, c.slug AS category_slug, a.name AS area_name
     FROM businesses b JOIN categories c ON c.id=b.category_id LEFT JOIN areas a ON a.id=b.area_id WHERE b.id=?`).get(req.params.id);
   if (!b) return res.status(404).json({ error: 'Business not found' });
+  // unapproved shops are visible only to their owner and admins
+  if (b.status && b.status !== 'approved' && !(req.user && (req.user.id === b.owner_id || ['admin','super_admin'].includes(req.user.role))))
+    return res.status(404).json({ error: 'Business not found' });
   const plan = planFor(b.plan_id);
   // Basic plan = listing only (company details + contact); no catalogue / ordering.
   const products = plan.products ? db.prepare('SELECT * FROM products WHERE business_id=? ORDER BY sort').all(b.id) : [];
@@ -477,6 +492,9 @@ app.post('/api/reviews', requireAuth, (req, res) => {
 app.post('/api/orders', requireAuth, (req, res) => {
   const { business_id, total, item_summary, payment_method, items_json, fulfilment, address, note, discount } = req.body || {};
   const ful = fulfilment === 'pickup' ? 'pickup' : 'delivery';
+  const shop = db.prepare('SELECT status FROM businesses WHERE id=?').get(Number(business_id));
+  if (!shop) return res.status(404).json({ error: 'Shop not found' });
+  if (shop.status !== 'approved') return res.status(400).json({ error: 'This shop is not taking orders right now.' });
   const info = db.prepare("INSERT INTO orders(customer_id,business_id,status,total,item_summary,payment_method,items_json,fulfilment,address,note,discount) VALUES (?,?,'pending',?,?,?,?,?,?,?,?)")
     .run(req.user.id, business_id, total || 0, item_summary || '', payment_method || 'cod', items_json ? JSON.stringify(items_json) : null, ful, address || null, note || null, Number(discount) || 0);
   try { db.prepare("INSERT INTO notifications(user_id,type,title,body) VALUES (?,?,?,?)").run(req.user.id, 'order', 'Order placed', `Order #LL-${10000 + Number(info.lastInsertRowid)} was sent to the shop.`); } catch {}
@@ -845,6 +863,7 @@ const ADMIN_TABLES = {
   drivers: `SELECT d.id, d.name, d.service_type, d.vehicle_model, a.name area, d.available FROM drivers d LEFT JOIN areas a ON a.id=d.area_id`,
   local_info: `SELECT l.id, l.name, l.category, l.phone, a.name area, l.emergency FROM local_info l LEFT JOIN areas a ON a.id=l.area_id`,
   subscription_plans: `SELECT id, name, price, period, tagline, popular FROM subscription_plans`,
+  services: `SELECT s.id, s.name, b.name business, b.status business_status, s.starting_price, s.pricing_type, s.available FROM services s LEFT JOIN businesses b ON b.id=s.business_id`,
   leads: `SELECT l.id, l.type, l.user_name, l.user_phone, c.name category, a.name area, COALESCE(l.query,l.message) detail, l.budget, l.status, l.created_at FROM leads l LEFT JOIN categories c ON c.id=l.category_id LEFT JOIN areas a ON a.id=l.area_id`,
   advertisements: `SELECT ad.id, ad.title, ad.placement, b.name business, ad.status, ad.impressions, ad.clicks, ad.start_date, ad.end_date FROM advertisements ad LEFT JOIN businesses b ON b.id=ad.business_id`,
 };
