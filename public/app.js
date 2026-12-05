@@ -464,12 +464,11 @@ function renderLauncher(stage){
     <div class="launch-hero">${logoMark(76)}<h1>Local Link</h1><p>Everything Local. One Place.</p></div>
     <div class="launch-grid">
       ${[['customer','Customer App','Discover shops, services, offers & more near you',GI.compass,'/'],
-         ['partner','Partner App','Manage your business, products & orders',GI.store,'/partner'],
-         ['admin','Admin Panel','CRM to run the whole platform',GI.wrench,'/admin']].map(([v,t2,d,e,p])=>`
+         ['partner','Partner App','Manage your business, products & orders',GI.store,'/partner']].map(([v,t2,d,e,p])=>`
         <button class="launch-card" data-view="${v}">
           <div class="lc-ic">${e}</div><h3>${t2}</h3><p>${d}</p><span class="lc-link">Open ${p} ${I.chev}</span></button>`).join('')}
     </div>
-    <p class="faint" style="text-align:center;margin-top:26px;font-size:12.5px">Three separate apps · one backend · one login system</p></div>`;
+</div>`;
   stage.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>openView(b.dataset.view));
 }
 
@@ -736,6 +735,16 @@ document.addEventListener('keydown', (e) => { if((e.key==='Enter'||e.key===' ') 
 /* call button on business cards (login-gated like the store page) */
 document.addEventListener('click', (e) => { const c=e.target.closest('[data-callbiz]'); if(!c) return; e.stopPropagation(); e.preventDefault(); e.stopImmediatePropagation();
   gateAction('call this business',()=>{ window.location.href='tel:'+c.dataset.callbiz; }); }, true);
+// Customer app: contact details (call / WhatsApp links anywhere — assistant results, workers, rides,
+// local listings) need a free account. The link works as normal after logging in.
+document.addEventListener('click', (e) => {
+  if (token || state.view!=='customer') return;
+  const a=e.target.closest('a[href^="tel:"],a[href*="wa.me/"],a[href*="api.whatsapp.com"]'); if(!a) return;
+  if (a.closest('.lw-li,[data-public-contact]')) return; // public helplines & local info stay open to everyone
+  e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+  const href=a.getAttribute('href'), wa=!href.startsWith('tel:');
+  gateAction(wa?'message on WhatsApp':'view contact details',()=>{ if(wa) window.open(href,'_blank','noopener'); else window.location.href=href; });
+}, true);
 /* delegate wishlist (heart) clicks */
 document.addEventListener('click', (e) => {
   const fb = e.target.closest('[data-fav]'); if(!fb) return;
@@ -861,7 +870,7 @@ SCREENS.location = (el) => {
       <p class="muted" style="font-size:14px;max-width:280px">Find nearby businesses, services, offers, transport and local information — instantly.</p></div>
     <div class="card" style="padding:6px;margin-bottom:16px">
       <div class="plist" style="border:none">
-        <button id="gps"><span class="ic">${I.pin}</span><div><div style="font-weight:600">Use my location</div><div class="muted" style="font-size:12px">Detect automatically (demo → Kunnamangalam)</div></div><span class="chev">${I.chev}</span></button>
+        <button id="gps"><span class="ic">${I.pin}</span><div><div style="font-weight:600">Use my location</div><div class="muted" style="font-size:12px">Detect automatically</div></div><span class="chev">${I.chev}</span></button>
       </div></div>
     <div class="muted" style="font-size:12px;font-weight:600;margin:6px 4px 10px">OR CHOOSE YOUR AREA</div>
     <div id="arealist" class="stack" style="gap:8px"></div>
@@ -1821,34 +1830,33 @@ function closeSheet(){ const s=$('#sheet'); if(s){ s.classList.add('closing'); s
 
 /* ---------------- auth (customer/partner/admin shared) ---------------- */
 function renderLogin(el, kind){
-  const demo = kind==='admin'? {id:'admin@locallink.app'} : kind==='partner'? {id:'partner@locallink.app'} : {id:'customer@locallink.app'};
   const title = kind==='admin'?'Admin sign in':kind==='partner'?'Partner sign in':'Welcome back';
   el.innerHTML = `<div class="auth-wrap">
     ${kind!=='customer'?'':`<button class="tb-btn" id="ab" style="align-self:flex-start">${I.back}</button>`}
     <div class="auth-hero">${logoMark(58)}<h2 style="font-size:22px">${title}</h2>
       <p class="muted" style="font-size:13.5px">Local Link · Everything Local. One Place.</p></div>
-    <div class="field"><label>Email or phone</label><div class="input">${I.user.replace('viewBox','style="width:18px;height:18px;stroke:var(--muted)" viewBox')}<input id="lid" value="${demo.id}" /></div></div>
-    <div class="field"><label>Password</label><div class="input"><span class="gi" style="color:var(--muted)">${GI.lock}</span><input id="lpw" type="password" value="password" /></div></div>
+    ${kind==='partner'
+      ? `<div class="field"><label for="lid">Mobile number</label><div class="input preg-tel"><span class="cc" translate="no">+91</span><input id="lid" type="tel" inputmode="numeric" placeholder="10-digit mobile number" autocomplete="off"/></div></div>
+         <div class="field"><label for="lpw">4-digit PIN</label><div class="input"><span class="gi" style="color:var(--muted)">${GI.lock}</span><input id="lpw" type="password" inputmode="numeric" pattern="[0-9]*" placeholder="••••" autocomplete="off"/></div></div>`
+      : `<div class="field"><label for="lid">Email or phone</label><div class="input">${I.user.replace('viewBox','style="width:18px;height:18px;stroke:var(--muted)" viewBox')}<input id="lid" autocomplete="off"/></div></div>
+         <div class="field"><label for="lpw">Password</label><div class="input"><span class="gi" style="color:var(--muted)">${GI.lock}</span><input id="lpw" type="password" autocomplete="off"/></div></div>`}
     <button class="btn block" id="lsubmit">${t('login')}</button>
-    <div class="demo-pill"><span class="faint" style="font-size:11.5px;align-self:center">Demo:</span>
-      <button data-d="customer@locallink.app">Customer</button>
-      <button data-d="partner@locallink.app">Partner</button>
-      <button data-d="admin@locallink.app">Admin</button></div>
-    <p class="faint" style="font-size:11.5px;text-align:center;margin-top:14px">All demo accounts use password <b>password</b></p>
     ${kind==='customer'?`<p style="font-size:13px;text-align:center;margin-top:14px;color:var(--body)">New to Local Link? <a href="#" id="goreg" style="color:var(--primary);font-weight:700">Create an account</a></p>`:''}
     ${kind==='partner'?`<div class="preg-cta"><div><b>Own a shop in Kerala?</b><span>Register free and start selling on Local Link</span></div><button class="btn sm" id="gopreg">Register your shop</button></div>`:''}
     <div style="flex:1"></div></div>`;
   const ab=$('#ab'); if(ab) ab.onclick=back;
   const gr=$('#goreg'); if(gr) gr.onclick=(e)=>{ e.preventDefault(); go('register'); };
   const pg=$('#gopreg'); if(pg) pg.onclick=(e)=>{ e.preventDefault(); go('p_register'); };
-  el.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{ $('#lid').value=b.dataset.d; $('#lpw').value='password'; });
-  $('#lsubmit').onclick=async()=>{
+  if(kind==='partner'){ const digits=(i,n)=>i.addEventListener('input',()=>{ const d=i.value.replace(/\D/g,'').replace(n===10?/^(91|0)(?=\d{10})/:/^$/,'').slice(0,n); if(d!==i.value) i.value=d; }); digits($('#lid'),10); digits($('#lpw'),4); }
+  const go1=async()=>{
+    if(kind==='partner'){ if(!/^\d{10}$/.test($('#lid').value)) return toast('Please enter your 10-digit mobile number'); if(!/^\d{4}$/.test($('#lpw').value)) return toast('Please enter your 4-digit PIN'); }
     try{ const r=await api('/auth/login',{method:'POST',body:{identifier:$('#lid').value.trim(),password:$('#lpw').value}});
       token=r.token; me=r.user; localStorage.setItem('ll_token',token); localStorage.setItem('ll_user',JSON.stringify(me));
       toast('Welcome, '+me.name.split(' ')[0]);
       routeAfterLogin();
-    }catch(e){ toast(e.message); }
+    }catch(e){ toast(kind==='partner'?'Wrong mobile number or PIN':e.message); }
   };
+  $('#lsubmit').onclick=go1; $('#lpw').onkeydown=e=>{ if(e.key==='Enter') go1(); };
 }
 /* customer sign-up — name, email, phone, password (x2) */
 SCREENS.register = (el) => {
@@ -1942,7 +1950,7 @@ function pregPicker({ title, items, value, onPick, other=true, placeholder='Sear
   paint(); const on=box.querySelector('.on'); if(on) on.scrollIntoView({block:'center'});
 }
 SCREENS.p_register = async (el) => {
-  if(!pregDraft) pregDraft={ step:1, partner_type:'service', same_number:true, payment_methods:['cash'], delivery_mode:'pickup_delivery', delivery_radius_km:3,
+  if(!pregDraft) pregDraft={ step:1, partner_type:'goods', same_number:true, payment_methods:['cash'], delivery_mode:'pickup_delivery', delivery_radius_km:3,
     open_time:'09:00', close_time:'21:00', plan_id:null, weekly_holiday:'None', available_days:['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'],
     home_service:'', onsite_service:'', emergency_service:'', appointment_required:'', open:{}, err:{}, t0:0 };
   const D=pregDraft;
@@ -1968,51 +1976,44 @@ SCREENS.p_register = async (el) => {
   const sect=(key,title,sub,html)=>`<details class="preg-opt" data-open="${key}" ${D.open[key]?'open':''}><summary><b>${title}</b><small>${sub}</small></summary><div class="preg-optb">${html}</div></details>`;
   const head=(t,n)=>`<div class="preg-sh"><i>${n}</i><span>${t}</span></div>`;
   // ---- data helpers ----
-  const goodsCat=()=>opt.categories.find(c=>String(c.id)===String(D.category_id));
+  const shopCat=()=>(opt.shop_categories||[]).find(c=>c.name===D.shop_category);
   const svcCat=()=>opt.service_categories.find(c=>c.name===D.service_category);
   const lbs=()=>pregCache.lb[D.district]||[];
   const lbSel=()=>lbs().find(b=>b.id===D.local_body_id);
   const locs=()=>pregCache.loc[D.local_body_id]||[];
-  const areaName=(id)=>{ const a=opt.areas.find(x=>x.id==id); return a?a.name+(a.panchayath&&a.panchayath!==a.name?' · '+a.panchayath:''):''; };
   const loadLb=async(d)=>{ if(!d||pregCache.lb[d]) return; pregCache.lb[d]=await api('/geo/local-bodies?district='+encodeURIComponent(d)); };
   const loadLoc=async(id)=>{ if(!id||pregCache.loc[id]) return; pregCache.loc[id]=(await api('/geo/localities?local_body_id='+encodeURIComponent(id))).localities; };
   const dist=(a,b,c,d)=>{ const r=Math.PI/180, x=(d-b)*r*Math.cos((a+c)/2*r), y=(c-a)*r; return Math.sqrt(x*x+y*y)*6371; };
-  const autoArea=()=>{ // nearest Local Link area: GPS distance first, else name match with the local body / locality
-    if(D.lat!=null){ let best=null; for(const a of opt.areas){ if(a.lat==null) continue; const k=dist(D.lat,D.lng,a.lat,a.lng); if(!best||k<best[0]) best=[k,a]; } if(best){ D.area_id=best[1].id; return; } }
-    const n=s=>String(s||'').toLowerCase().replace(/[^a-z]/g,''); const lb=lbSel(); const keys=[D.locality,lb&&lb.name].map(n).filter(Boolean);
-    const hit=opt.areas.find(a=>keys.includes(n(a.name)))||opt.areas.find(a=>keys.some(k=>n(a.panchayath).startsWith(k)));
-    if(hit) D.area_id=hit.id; };
-  const areaItems=()=>{ const inD=opt.areas.filter(a=>!D.district||a.district===D.district), rest=opt.areas.filter(a=>!inD.includes(a));
-    let L=(inD.length?inD:opt.areas); if(D.lat!=null) L=L.slice().sort((a,b)=>dist(D.lat,D.lng,a.lat,a.lng)-dist(D.lat,D.lng,b.lat,b.lng));
-    return L.map(a=>({ v:a.id, l:a.name, sub:[a.panchayath,D.lat!=null&&a.lat!=null?dist(D.lat,D.lng,a.lat,a.lng).toFixed(1)+' km away':''].filter(Boolean).join(' · ') }))
-      .concat(inD.length?rest.map(a=>({ v:a.id, l:a.name, sub:a.panchayath, group:'Other districts' })):[]); };
   // ---- step bodies ----
   const step1=()=>{
-    const sc=svcCat(), lb=lbSel();
-    const catShown=D.service_category===PREG_OTHER?'Other':D.service_category;
-    const subShown=D.service_subcategory===PREG_OTHER?'Other':D.service_subcategory;
+    const lb=lbSel(), g=G();
+    const ck=g?'shop_category':'service_category', sk=g?'shop_subcategory':'service_subcategory';
+    const catShown=D[ck]===PREG_OTHER?'Other':D[ck];
+    const subShown=D[sk]===PREG_OTHER?'Other':D[sk];
     return `
       ${head('Your business','1')}
-      ${inp('business_name','Business / shop name','maxlength="100" placeholder="e.g. Anil Electricals" autocomplete="organization"','Leave blank if you work under your own name.')}
-      ${pick('service_category','Main category *',catShown,'Choose a category')}
-      ${D.service_category===PREG_OTHER?other('category_other','Your category *','e.g. Pest control'):''}
-      ${D.service_category&&D.service_category!==PREG_OTHER?pick('service_subcategory','Sub-category *',subShown,'Choose a sub-category'):''}
-      ${(D.service_subcategory===PREG_OTHER&&D.service_category!==PREG_OTHER)?other('subcategory_other','Describe your service *','e.g. Inverter repair'):''}
-      ${inp('name','Owner name *','autocomplete="name" maxlength="80" placeholder="As on your ID" data-name')}
+      <div class="field"><label>I want to list</label><div class="preg-seg" role="group" aria-label="Business type">${[['goods','A shop'],['service','A service']].map(([v,l])=>`<button type="button" data-ptype="${v}" class="${D.partner_type===v?'on':''}">${l}</button>`).join('')}</div></div>
+      ${inp('business_name',g?'Shop name *':'Business name','maxlength="100" placeholder="'+(g?'e.g. Fresh Basket Supermarket':'e.g. Anil Electricals')+'" autocomplete="off"',g?'':'Leave blank if you work under your own name.')}
+      ${pick(ck,'Main category *',catShown,'Choose a category')}
+      ${D[ck]===PREG_OTHER?other('category_other','Your category *',g?'e.g. Musical instruments':'e.g. Pest control'):''}
+      ${D[ck]&&D[ck]!==PREG_OTHER?pick(sk,'Sub-category *',subShown,'Choose a sub-category'):''}
+      ${(D[sk]===PREG_OTHER&&D[ck]!==PREG_OTHER)?other('subcategory_other',g?'Describe your shop *':'Describe your service *',g?'e.g. Bridal sarees':'e.g. Inverter repair'):''}
+      ${inp('name','Owner name *','autocomplete="off" maxlength="80" placeholder="As on your ID" data-name')}
       ${head('Contact','2')}
       ${phone('phone','Owner mobile *','You will sign in with this number.')}
       <label class="preg-same"><input type="checkbox" id="same_number" ${D.same_number?'checked':''}/> <span>Use the same number for business mobile and WhatsApp</span></label>
       ${D.same_number?'':half(phone('shop_phone','Business mobile *'),phone('whatsapp','WhatsApp *'))}
-      ${F('password','Create password *',`<div class="input"><input id="password" data-k="password" value="${val('password')}" type="${D.showpw?'text':'password'}" autocomplete="new-password" placeholder="Min 6 characters"/><button type="button" class="preg-eye" id="pweye" aria-label="${D.showpw?'Hide':'Show'} password">${D.showpw?'Hide':'Show'}</button></div>`)}
+      ${half(F('pin','Set a 4-digit PIN *',`<div class="input"><input id="pin" data-k="pin" value="${val('pin')}" type="${D.showpw?'text':'password'}" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="••••" data-pin/><button type="button" class="preg-eye" id="pweye" aria-label="${D.showpw?'Hide':'Show'} PIN">${D.showpw?'Hide':'Show'}</button></div>`),
+             F('pin_confirm','Re-enter PIN *',`<div class="input"><input id="pin_confirm" data-k="pin_confirm" value="${val('pin_confirm')}" type="${D.showpw?'text':'password'}" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="••••" data-pin/></div>`))}
+      <small class="preg-hint" style="display:block;margin:-6px 0 12px">You'll sign in with your mobile number and this PIN.</small>
       ${head('Location','3')}
       <button type="button" class="preg-gps ${D.maps_url?'done':''}" id="pgloc">${D.maps_url?PI.check:PI.pin}<span><b>${D.maps_url?'Location added':'Use my current location'}</b><small>${D.maps_url?'Tap to update from where you are now':'Fills district, local body and address for you'}</small></span></button>
       ${sel('district','District *',opt.districts,'Choose district')}
       ${pick('local_body_id','Panchayat / Municipality / Corporation *',lb?`${lb.name} ${lb.type}`:'',D.district?'Choose your local body':'Choose district first',!D.district)}
-      ${half(pick('locality','Locality / place *',D.locality===PREG_OTHER?'Other':D.locality,lb?'Choose locality':'Choose local body first',!lb),
-             pick('area_id','Nearest Local Link area *',areaName(D.area_id),'Choose area'))}
-      ${D.locality===PREG_OTHER||(lb&&lb.wards===0)?other('locality_other','Your locality *','e.g. Pantheerankavu'):''}
+      ${lb&&lb.wards>0?pick('locality','Locality / place (optional)',D.locality===PREG_OTHER?'Other':D.locality,'Choose locality'):''}
+      ${D.locality===PREG_OTHER||(lb&&lb.wards===0)?inp('locality_other','Locality / place (optional)','placeholder="e.g. Pantheerankavu" maxlength="120" autocomplete="off"'):''}
       ${ta('address','Address','Building, street — filled from your location')}
-      ${half(inp('pincode','Pincode','inputmode="numeric" maxlength="6" placeholder="673571"'),inp('landmark','Nearby landmark','placeholder="Near…"'))}
+      ${sect('addr','Pincode & landmark','Optional',half(inp('pincode','Pincode','inputmode="numeric" maxlength="6" placeholder="673571" autocomplete="off"'),inp('landmark','Nearby landmark','placeholder="Near…" autocomplete="off"')))}
       ${sect('hours','Timings & availability','Optional',`<div class="field"><label>Available days</label><div class="preg-days">${days.map(d=>`<label><input type="checkbox" data-day="${d}" ${D.available_days.includes(d)?'checked':''}/><span>${d.slice(0,3)}</span></label>`).join('')}</div></div>
           ${half(F('open_time','Opening time',`<div class="input"><input id="open_time" data-k="open_time" type="time" value="${val('open_time')}"/></div>`),F('close_time','Closing time',`<div class="input"><input id="close_time" data-k="close_time" type="time" value="${val('close_time')}"/></div>`))}
           ${sel('weekly_holiday','Weekly holiday',['None',...days],'Choose')}
@@ -2032,8 +2033,9 @@ SCREENS.p_register = async (el) => {
     const row=(k,v)=>`<div class="preg-rv"><span>${k}</span><b>${v?esc(String(v)):'—'}</b></div>`;
     const lb=lbSel(); const tr=opt.trial||{};
     const plans=opt.plans.slice().sort((a,b)=>(a.id===tr.plan_id?-1:b.id===tr.plan_id?1:0));
-    const cat=D.service_category===PREG_OTHER?D.category_other:D.service_category;
-    const sub=(D.service_subcategory===PREG_OTHER||D.service_category===PREG_OTHER)?D.subcategory_other:D.service_subcategory;
+    const ck=G()?'shop_category':'service_category', sk=G()?'shop_subcategory':'service_subcategory';
+    const cat=D[ck]===PREG_OTHER?D.category_other:D[ck];
+    const sub=(D[sk]===PREG_OTHER||D[ck]===PREG_OTHER)?D.subcategory_other:D[sk];
     const ph=v=>v?'+91 '+v:'';
     return `
       <div class="field" data-f="plan_id"><label>Choose a plan</label><div class="preg-plans">${plans.map(p=>{ const trial=p.id===tr.plan_id; const full=trial&&!tr.available;
@@ -2044,7 +2046,7 @@ SCREENS.p_register = async (el) => {
         ${D.showInfo?`<p class="preg-disc" role="note">${PI.info}<span>The first 1,000 registrations will get 3 months free.</span></p>`:''}${fe('plan_id')}</div>
       <div class="preg-card"><div class="preg-ct">Business <a href="#" data-edit="1">Edit</a></div>${row('Name',D.business_name||D.name)}${row('Category',cat)}${row('Sub-category',sub)}${row('Owner',D.name)}</div>
       <div class="preg-card"><div class="preg-ct">Contact <a href="#" data-edit="1">Edit</a></div>${row('Owner mobile',ph(D.phone))}${row('Business mobile',ph(D.same_number?D.phone:D.shop_phone))}${row('WhatsApp',ph(D.same_number?D.phone:D.whatsapp))}</div>
-      <div class="preg-card"><div class="preg-ct">Location <a href="#" data-edit="1">Edit</a></div>${row('District',D.district)}${row(lb?lb.type:'Local body',lb&&lb.name)}${row('Locality',D.locality===PREG_OTHER||(lb&&lb.wards===0)?D.locality_other:D.locality)}${row('Local Link area',areaName(D.area_id))}${row('Map location',D.maps_url?'Added':'')}</div>
+      <div class="preg-card"><div class="preg-ct">Location <a href="#" data-edit="1">Edit</a></div>${row('District',D.district)}${row(lb?lb.type:'Local body',lb&&lb.name)}${row('Locality',D.locality===PREG_OTHER||(lb&&lb.wards===0)?D.locality_other:D.locality)}${row('Map location',D.maps_url?'Added':'')}</div>
       <div class="preg-card"><div class="preg-ct">Documents <a href="#" data-edit="2">Edit</a></div>${row('GSTIN',D.gstin)}${D.fssai?row('FSSAI',D.fssai):''}${row('Trade licence',D.trade_license)}</div>
       <label class="preg-agree" data-f="agree"><input type="checkbox" id="agree" ${D.agree?'checked':''}/> <span>I confirm these details are correct and agree to the Local Link partner terms.</span></label>${fe('agree')}`;
   };
@@ -2052,17 +2054,18 @@ SCREENS.p_register = async (el) => {
   const tel=v=>/^\d{10}$/.test(String(v||''));
   const NAME_RE=/^[\p{L}][\p{L}\p{M} .'-]{1,79}$/u;
   const check1=()=>{ const e={};
-    if(!D.service_category) e.service_category='Choose a main category'; else if(D.service_category===PREG_OTHER){ if(!D.category_other) e.category_other='Type your category'; }
-    else { if(!D.service_subcategory) e.service_subcategory='Choose a sub-category'; else if(D.service_subcategory===PREG_OTHER&&!D.subcategory_other) e.subcategory_other='Describe your service'; }
+    const ck=G()?'shop_category':'service_category', sk=G()?'shop_subcategory':'service_subcategory';
+    if(G()&&!D.business_name) e.business_name='Enter your shop name';
+    if(!D[ck]) e[ck]='Choose a main category'; else if(D[ck]===PREG_OTHER){ if(!D.category_other) e.category_other='Type your category'; }
+    else { if(!D[sk]) e[sk]='Choose a sub-category'; else if(D[sk]===PREG_OTHER&&!D.subcategory_other) e.subcategory_other=G()?'Describe your shop':'Describe your service'; }
     if(!D.name) e.name='Enter the owner name'; else if(!NAME_RE.test(D.name)) e.name='Name can only contain letters and spaces';
     if(!tel(D.phone)) e.phone='Please enter 10 digit number';
     if(!D.same_number){ if(!tel(D.shop_phone)) e.shop_phone='Please enter 10 digit number'; if(!tel(D.whatsapp)) e.whatsapp='Please enter 10 digit number'; }
-    if(!D.password||D.password.length<6) e.password='At least 6 characters';
+    if(!/^\d{4}$/.test(D.pin||'')) e.pin='Enter 4 digits'; else if(D.pin_confirm!==D.pin) e.pin_confirm='PINs do not match';
     if(!D.district) e.district='Choose your district';
     else if(!D.local_body_id) e.local_body_id='Choose your local body';
-    else { const lb=lbSel(); if(lb&&lb.wards===0||D.locality===PREG_OTHER){ if(!D.locality_other) e.locality_other='Type your locality'; } else if(!D.locality) e.locality='Choose your locality'; }
-    if(!D.area_id) e.area_id='Choose the nearest area';
-    if(D.pincode&&!/^\d{6}$/.test(D.pincode)) e.pincode='Pincode must be 6 digits';
+
+    if(D.pincode&&!/^\d{6}$/.test(D.pincode)) { e.pincode='Pincode must be 6 digits'; D.open.addr=true; }
     if(D.email&&!/^\S+@\S+\.\S+$/.test(D.email)) { e.email='Enter a valid email'; D.open.about=true; }
     const y=Number(D.year_established); if(D.year_established&&!(y>=1900&&y<=new Date().getFullYear())) { e.year_established='Enter a valid year'; D.open.about=true; }
     return e; };
@@ -2095,6 +2098,7 @@ SCREENS.p_register = async (el) => {
     el.addEventListener('input',touch,{once:true}); el.addEventListener('click',touch,{once:true});
     const on=(q,fn)=>el.querySelectorAll(q).forEach(b=>b.onclick=async(e)=>{ e.preventDefault(); sync(); await fn(b); draw(); });
     on('[data-yn]',b=>{ D[b.dataset.yn]=D[b.dataset.yn]===b.dataset.v?'':b.dataset.v; });
+    on('[data-ptype]',b=>{ if(D.partner_type!==b.dataset.ptype){ D.partner_type=b.dataset.ptype; ['shop_category','shop_subcategory','service_category','service_subcategory','category_other','subcategory_other'].forEach(k=>D[k]=''); D.err={}; } });
     on('[data-mode]',b=>{ D.delivery_mode=b.dataset.mode; });
     on('[data-plan]',b=>{ D.plan_id=Number(b.dataset.plan); delete D.err.plan_id; });
     on('[data-rmphoto]',b=>{ D[b.dataset.rmphoto]=''; });
@@ -2108,28 +2112,33 @@ SCREENS.p_register = async (el) => {
     cs('subcategory',()=>{}); cs('service_subcategory',()=>{});
     cs('service_category',()=>{ D.service_subcategory=''; D.subcategory_other=''; });
     cs('weekly_holiday',()=>{});
-    cs('district',async()=>{ D.local_body_id=''; D.locality=''; D.locality_other=''; D.area_id=''; try{ await loadLb(D.district); }catch(e){ toast(e.message); } autoArea(); });
+    cs('district',async()=>{ D.local_body_id=''; D.locality=''; D.locality_other=''; try{ await loadLb(D.district); }catch(e){ toast(e.message); } });
     el.querySelector('#same_number')?.addEventListener('change',()=>{ sync(); draw(); });
     // pickers (searchable)
     el.querySelectorAll('[data-pick]').forEach(b=>b.onclick=async()=>{ sync(); const k=b.dataset.pick;
       if(k==='local_body_id'){ try{ await loadLb(D.district); }catch(e){ return toast(e.message); }
         const L=lbs(); pregPicker({ title:'Panchayat / Municipality / Corporation', placeholder:'Search '+L.length+' local bodies in '+D.district, other:false, value:D.local_body_id,
           items:L.map(x=>({ v:x.id, l:x.name, sub:x.type, group:x.type==='Corporation'?'Corporation':x.type==='Municipality'?'Municipalities':'Grama Panchayats' })),
-          onPick:async v=>{ D.local_body_id=v; D.locality=''; D.locality_other=''; delete D.err.local_body_id; try{ await loadLoc(v); }catch(e){} if(!D.area_id) autoArea(); draw(); } }); }
+          onPick:async v=>{ D.local_body_id=v; D.locality=''; D.locality_other=''; delete D.err.local_body_id; try{ await loadLoc(v); }catch(e){} draw(); } }); }
       if(k==='locality'){ try{ await loadLoc(D.local_body_id); }catch(e){ return toast(e.message); }
         pregPicker({ title:'Locality / place', placeholder:'Search localities', value:D.locality, items:locs(),
-          onPick:v=>{ D.locality=v; delete D.err.locality; autoArea(); draw(); } }); }
+          onPick:v=>{ D.locality=v; delete D.err.locality; draw(); } }); }
       if(k==='service_category') pregPicker({ title:'Main category', placeholder:'Search categories', value:D.service_category,
           items:opt.service_categories.map(c=>({ v:c.name, l:c.name, sub:c.subs.filter(x=>x!==PREG_OTHER).join(' · ') })),
           onPick:v=>{ if(v!==D.service_category){ D.service_category=v; D.service_subcategory=''; D.subcategory_other=''; D.category_other=''; } delete D.err.service_category;
             draw(); const sc=svcCat(); if(sc) setTimeout(()=>{ const b=el.querySelector('[data-pick="service_subcategory"]'); if(b) b.click(); },180); } });
       if(k==='service_subcategory'){ const sc=svcCat(); if(sc) pregPicker({ title:sc.name, placeholder:'Search', value:D.service_subcategory,
           items:sc.subs.filter(x=>x!==PREG_OTHER), onPick:v=>{ D.service_subcategory=v; delete D.err.service_subcategory; draw(); } }); }
-      if(k==='area_id') pregPicker({ title:'Nearest Local Link area', placeholder:'Search areas', other:false, value:D.area_id, items:areaItems(),
-          onPick:v=>{ D.area_id=Number(v); delete D.err.area_id; draw(); } }); });
+      if(k==='shop_category') pregPicker({ title:'Main category', placeholder:'Search categories', value:D.shop_category,
+          items:(opt.shop_categories||[]).map(c=>({ v:c.name, l:c.name, sub:c.subs.join(' · ') })),
+          onPick:v=>{ if(v!==D.shop_category){ D.shop_category=v; D.shop_subcategory=''; D.subcategory_other=''; D.category_other=''; } delete D.err.shop_category;
+            draw(); if(shopCat()) setTimeout(()=>{ const b=el.querySelector('[data-pick="shop_subcategory"]'); if(b) b.click(); },180); } });
+      if(k==='shop_subcategory'){ const sc=shopCat(); if(sc) pregPicker({ title:sc.name, placeholder:'Search', value:D.shop_subcategory,
+          items:sc.subs, onPick:v=>{ D.shop_subcategory=v; delete D.err.shop_subcategory; draw(); } }); } });
     // live input rules: digits only for phones (+91 is fixed), letters only for names
     el.querySelectorAll('[data-tel]').forEach(i=>{ i.addEventListener('input',()=>{ const d=i.value.replace(/\D/g,'').replace(/^(91|0)(?=\d{10})/,'').slice(0,10); if(d!==i.value) i.value=d; });
       i.addEventListener('blur',()=>{ const f=i.closest('.field'); const bad=i.value&&!tel(i.value); f.classList.toggle('bad',!!bad); let m=f.querySelector('.preg-ferr'); if(bad&&!m){ m=document.createElement('small'); m.className='preg-ferr'; m.setAttribute('role','alert'); i.closest('.input').after(m); } if(m) m.textContent=bad?'Please enter 10 digit number':''; }); });
+    el.querySelectorAll('[data-pin]').forEach(i=>i.addEventListener('input',()=>{ const d=i.value.replace(/\D/g,'').slice(0,4); if(d!==i.value) i.value=d; }));
     el.querySelectorAll('[data-name]').forEach(i=>i.addEventListener('input',()=>{ const c=i.value.replace(/[^\p{L}\p{M} .'-]/gu,'').replace(/ {2,}/g,' '); if(c!==i.value){ i.value=c; toast('Name can only contain letters'); } }));
     el.querySelectorAll('[data-pm]').forEach(c=>c.onchange=()=>{ sync(); D.payment_methods=[...el.querySelectorAll('[data-pm]:checked')].map(x=>x.dataset.pm); draw(); });
     el.querySelectorAll('[data-day]').forEach(c=>c.onchange=()=>{ D.available_days=days.filter(d=>{ const x=el.querySelector(`[data-day="${d}"]`); return x&&x.checked; }); });
@@ -2144,7 +2153,7 @@ SCREENS.p_register = async (el) => {
           if(r.local_body_id&&!D.local_body_id){ D.local_body_id=r.local_body_id; await loadLoc(r.local_body_id); }
           toast(r.local_body_id?'Address filled from your location':'Address filled — please choose your local body');
         }catch(e){ toast(e.message||'Location added — please fill the address'); }
-        autoArea(); D.err={}; draw(); },
+        D.err={}; draw(); },
         ()=>{ gl.disabled=false; gl.querySelector('b').textContent='Use my current location'; toast('Could not get your location — please allow location access or fill the fields'); },{enableHighAccuracy:true,timeout:12000}); };
     const pl=$('#pglogin'); if(pl) pl.onclick=(e)=>{ e.preventDefault(); back(); };
     $('#pgb').onclick=()=>{ sync(); if(D.step>1){ D.step--; draw(); } else back(); };
@@ -2156,14 +2165,15 @@ SCREENS.p_register = async (el) => {
       D.err={};
       if(D.step<n){ D.step++; draw(); const sc=$('#screen'); if(sc) sc.scrollTop=0; return; }
       const btn=$('#pgnext'); btn.disabled=true; btn.textContent='Submitting…';
-      try{ const body={...D, area_id:Number(D.area_id), reg_seconds:D.t0?Math.round((Date.now()-D.t0)/1000):null};
+      try{ const body={...D, reg_seconds:D.t0?Math.round((Date.now()-D.t0)/1000):null};
         if(D.locality===PREG_OTHER||(lbSel()&&lbSel().wards===0)) body.locality=PREG_OTHER;
+        if(!G()){ delete body.shop_category; delete body.shop_subcategory; } else { delete body.service_category; delete body.service_subcategory; }
         ['step','err','open','showpw','showInfo','t0'].forEach(k=>delete body[k]);
         const r=await api('/partner/register',{method:'POST',body});
         token=r.token; me=r.user; localStorage.setItem('ll_token',token); localStorage.setItem('ll_user',JSON.stringify(me));
         pregDraft=null; toast('Submitted for review'); nav.partner=[{name:'p_dash'}]; routeRender();
       }catch(x){ btn.disabled=false; btn.textContent='Submit for approval'; const d=x.data||{};
-        if(typeof d.step==='number'&&d.step!==D.step) D.step=d.step; if(d.field==='email'||d.field==='year_established') D.open.about=true;
+        if(typeof d.step==='number'&&d.step!==D.step) D.step=d.step; if(d.field==='email'||d.field==='year_established') D.open.about=true; if(d.field==='pincode') D.open.addr=true;
         showErr(d.field?{[d.field]:x.message}:{}, x.message); }
     };
   };
@@ -2760,12 +2770,10 @@ function renderAdminLogin(body){
     <div class="crm-form-side">
       <div class="crm-card">
         <div class="crm-card-head"><h2>Sign in to Admin</h2><p>Use your administrator account to continue.</p></div>
-        <div class="field"><label>Email or phone</label><div class="input">${I.user.replace('viewBox','style="width:18px;height:18px;stroke:var(--muted)" viewBox')}<input id="al_id" value="admin@locallink.app" autocomplete="username"/></div></div>
-        <div class="field"><label>Password</label><div class="input"><span class="gi" style="color:var(--muted)">${GI.lock}</span><input id="al_pw" type="password" value="password" autocomplete="current-password"/></div></div>
+        <div class="field"><label>Email or phone</label><div class="input">${I.user.replace('viewBox','style="width:18px;height:18px;stroke:var(--muted)" viewBox')}<input id="al_id" autocomplete="off"/></div></div>
+        <div class="field"><label>Password</label><div class="input"><span class="gi" style="color:var(--muted)">${GI.lock}</span><input id="al_pw" type="password" autocomplete="off"/></div></div>
         <button class="btn block" id="al_go" style="margin-top:4px">Sign in to CRM</button>
         <div id="al_err" class="crm-err" hidden></div>
-        <div class="crm-demo"><span>Demo admin</span> admin@locallink.app · password <b>password</b></div>
-        <div class="crm-back"><a href="#" id="al_home">${I.chev.replace('m9 18 6-6-6-6','m15 18-6-6 6-6')} Back to customer app</a></div>
       </div>
     </div></div>`;
   const submit=async()=>{
@@ -2779,7 +2787,6 @@ function renderAdminLogin(body){
   $('#al_go').onclick=submit;
   $('#al_pw').addEventListener('keydown',e=>{ if(e.key==='Enter') submit(); });
   $('#al_id').addEventListener('keydown',e=>{ if(e.key==='Enter') submit(); });
-  $('#al_home').onclick=(e)=>{ e.preventDefault(); openView('customer'); };
 }
 function renderAdmin(body){
   if(!token || (me && me.role!=='admin' && me.role!=='super_admin')){
@@ -3189,13 +3196,13 @@ async function openPartnerForm(){
   const opts = await getAdminOptions();
   const bizOpts = (opts.businesses||[]).map(b=>`<option value="${b.id}">${esc(b.name)}</option>`).join('');
   const planOpts = (opts.plans||[]).map(p=>`<option value="${p.id}" ${p.id===2?'selected':''}>${esc(p.name)}</option>`).join('');
-  const genpw = 'LL' + Math.random().toString(36).slice(2,8);
+  const genpw = String(Math.floor(1000 + Math.random()*9000)); // partners sign in with mobile + 4-digit PIN
   showSheetAdmin('Create partner login', `
     <p class="muted" style="font-size:12.5px;margin:0 0 12px">Generate login credentials for a business partner and link them to their business.</p>
     <div class="field"><label>Partner name *</label><div class="input"><input id="pf_n" placeholder="e.g. Ramesh Kumar"/></div></div>
     <div class="field"><label>Email *</label><div class="input"><input id="pf_e" type="email" placeholder="owner@business.com"/></div></div>
     <div class="field"><label>Phone *</label><div class="input"><input id="pf_p" type="tel" placeholder="+91…"/></div></div>
-    <div class="field"><label>Temporary password *</label><div class="input"><input id="pf_pw" value="${genpw}"/></div></div>
+    <div class="field"><label>4-digit PIN *</label><div class="input"><input id="pf_pw" value="${genpw}" inputmode="numeric" maxlength="4" autocomplete="off"/></div></div>
     <div class="row" style="gap:10px">
       <div class="field" style="flex:1"><label>Link to business</label><div class="input"><select id="pf_biz"><option value="">— None —</option>${bizOpts}</select></div></div>
       <div class="field" style="flex:1"><label>Plan</label><div class="input"><select id="pf_plan">${planOpts}</select></div></div></div>
@@ -3207,7 +3214,7 @@ async function openPartnerForm(){
       try{ const r=await api('/admin/partners',{method:'POST',body:{name,email,phone,password,business_id:$('#pf_biz').value||null,plan_id:$('#pf_plan').value||null}});
         $('#pf_out').innerHTML=`<div class="card" style="padding:14px;margin-top:14px;background:var(--success-bg)">
           <b style="font-size:13.5px">✓ Partner login created</b>
-          <div style="font-size:12.5px;margin-top:8px;line-height:1.7">Login: <b>${esc(r.credentials.email)}</b><br>Phone: <b>${esc(r.credentials.phone)}</b><br>Password: <b>${esc(r.credentials.password)}</b></div>
+          <div style="font-size:12.5px;margin-top:8px;line-height:1.7">Login: <b>${esc(r.credentials.email)}</b><br>Phone: <b>${esc(r.credentials.phone)}</b><br>PIN: <b>${esc(r.credentials.password)}</b></div>
           <p class="faint" style="font-size:11px;margin-top:8px">Share these with the partner. They can sign in at /partner.</p></div>`;
         toast('Partner login created'); adminOptions=null;
       }catch(e){ toast(e.message); }
@@ -3686,14 +3693,11 @@ SCREENS.login = (el) => {
     <button class="cx-ib glass" id="ab" aria-label="Back">${I.back}</button>
     <div class="cx-abrand">${logoMark(54)}<h1><span>Local</span> <span>Link</span></h1></div>
     <section class="cx-acard"><h2>Log in</h2><p>Welcome back — order from shops around ${esc(state.areaName)}.</p>
-      <div class="field"><label for="lid">Email or phone</label><div class="input">${I.user}<input id="lid" value="customer@locallink.app" autocomplete="username"/></div></div>
-      <div class="field"><label for="lpw">Password</label><div class="input"><span class="gi">${GI.lock}</span><input id="lpw" type="password" value="password" autocomplete="current-password"/></div></div>
+      <div class="field"><label for="lid">Email or phone</label><div class="input">${I.user}<input id="lid" autocomplete="off"/></div></div>
+      <div class="field"><label for="lpw">Password</label><div class="input"><span class="gi">${GI.lock}</span><input id="lpw" type="password" autocomplete="off"/></div></div>
       <button class="btn block" id="lsubmit">${t('login')}</button>
-      <div class="cx-or"><span>demo accounts</span></div>
-      <div class="demo-pill"><button data-d="customer@locallink.app">Customer</button><button data-d="partner@locallink.app">Partner</button><button data-d="admin@locallink.app">Admin</button></div>
       <p class="cx-alt">New to Local Link? <a href="#" id="goreg">Create an account</a></p></section></div>`;
   $('#ab').onclick=back; $('#goreg').onclick=(e)=>{ e.preventDefault(); go('register'); };
-  el.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{ $('#lid').value=b.dataset.d; $('#lpw').value='password'; });
   const submit=async()=>{ const btn=$('#lsubmit'); btn.disabled=true;
     try{ const r=await api('/auth/login',{method:'POST',body:{identifier:$('#lid').value.trim(),password:$('#lpw').value}});
       token=r.token; me=r.user; localStorage.setItem('ll_token',token); localStorage.setItem('ll_user',JSON.stringify(me)); toast('Welcome, '+me.name.split(' ')[0]); routeAfterLogin(); }
@@ -4107,15 +4111,12 @@ SCREENS.login = (el) => {
   el.innerHTML = `<div class="lv-login"><button class="lv-ib" id="ab" aria-label="Back">${I.back}</button>
     <div class="lv-lbrand">${logoMark(40)}<b>Local</b><b>Link</b></div>
     <h2>Login or Sign up</h2><p>Order from shops around ${esc(state.areaName)}.</p>
-    <div class="field"><label for="lid">Email or phone</label><div class="input">${I.user}<input id="lid" value="customer@locallink.app" autocomplete="username"/></div></div>
-    <div class="field"><label for="lpw">Password</label><div class="input"><span class="gi">${GI.lock}</span><input id="lpw" type="password" value="password" autocomplete="current-password"/></div></div>
+    <div class="field"><label for="lid">Email or phone</label><div class="input">${I.user}<input id="lid" autocomplete="off"/></div></div>
+    <div class="field"><label for="lpw">Password</label><div class="input"><span class="gi">${GI.lock}</span><input id="lpw" type="password" autocomplete="off"/></div></div>
     <button class="lv-btn" id="lsubmit">Continue ${I.chev}</button>
-    <div class="lv-or"><span>Demo accounts</span></div>
-    <div class="lv-demo"><button data-d="customer@locallink.app">Customer</button><button data-d="partner@locallink.app">Partner</button><button data-d="admin@locallink.app">Admin</button></div>
     <p class="lv-alt">New to Local Link? <a href="#" id="goreg">Create an account</a></p>
     <p class="lv-terms">By continuing, you agree to our Terms &amp; Privacy Policy</p></div>`;
   $('#ab').onclick=back; $('#goreg').onclick=(e)=>{ e.preventDefault(); go('register'); };
-  el.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{ $('#lid').value=b.dataset.d; $('#lpw').value='password'; buzz(); });
   const submit=async()=>{ const btn=$('#lsubmit'); btn.disabled=true; btn.classList.add('busy');
     try{ const r=await api('/auth/login',{method:'POST',body:{identifier:$('#lid').value.trim(),password:$('#lpw').value}});
       token=r.token; me=r.user; localStorage.setItem('ll_token',token); localStorage.setItem('ll_user',JSON.stringify(me)); toast('Welcome, '+me.name.split(' ')[0]); routeAfterLogin(); }

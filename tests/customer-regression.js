@@ -34,7 +34,8 @@ const log=(t,m)=>{ out.push(`[${step}] ${t}: ${m}`); };
   await T('cart_guest',async()=>{ await c('.bnav [data-tabnav="home"]',{w:2500}); const cb=p.locator('#qcGoCart'); if(await cb.count()){ await cb.click(); await p.waitForTimeout(1500); } else { log('MISSING','cart bar on home'); return; } await S('cart'); await vis('.lv-line','cart lines');
     await c('[data-inc]'); await c('[data-dec]'); await S('cart_qty'); await c('#checkout',{w:1500}); await S('checkout_gate'); });
   await T('login',async()=>{ const g=p.locator('button',{hasText:/^Continue$/}); if(await g.count()){ await g.last().click(); await p.waitForTimeout(1500);}  await S('login'); await vis('#lid','login form');
-    await p.fill('#lpw','wrong'); await c('#lsubmit',{w:1200}); await S('login_wrong'); await p.fill('#lpw','password'); await c('#lsubmit',{w:2500}); await S('after_login'); });
+    await p.fill('#lid',process.env.TEST_LOGIN||'customer@locallink.app'); // login fields are no longer pre-filled
+    await p.fill('#lpw','wrong'); await c('#lsubmit',{w:1200}); await S('login_wrong'); await p.fill('#lpw',process.env.TEST_PASSWORD||'password'); await c('#lsubmit',{w:2500}); await S('after_login'); });
   await T('checkout',async()=>{ const s=await txt('#screen'); if(!/Checkout/.test(s)){ log('NOTE','after login not on checkout; navigating'); const cb=p.locator('#qcGoCart'); if(await cb.count()){ await cb.click(); await p.waitForTimeout(1300);} await c('#checkout',{w:1800}); }
     await S('checkout'); await vis('#ful','delivery/pickup'); await vis('#cc','coupon');
     await c('#ful [data-f="pickup"]'); await S('checkout_pickup'); await c('#ful [data-f="delivery"]');

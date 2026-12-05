@@ -196,17 +196,21 @@ function migrate() {
   add('businesses', 'reviewed_at', 'TEXT');
 }
 
-export function seed({ force = false } = {}) {
+export function seed({ force = false, restore = false } = {}) {
   schema();
   migrate();
   const count = db.prepare('SELECT COUNT(*) c FROM categories').get().c;
-  if (count > 0 && !force) return ensureTrialPlan();
+  if (count > 0 && !force && !restore) { ensureTrialPlan(); restoreSeedShops(); return; }
   if (force) {
     for (const t of ['users','districts','panchayaths','areas','categories','businesses','products','services','workers','drivers','offers','news','events','local_info','reviews','orders','enquiries','subscription_plans','notifications','saved_items','advertisements','settings','chat_messages','leads','lead_claims'])
       db.exec(`DELETE FROM ${t}`);
   }
 
   const tx = db.transaction(() => {
+    if (restore) return; // restore mode runs the body below through restoreGuard()
+    seedBody();
+  });
+  function seedBody() {
     // Location hierarchy
     db.prepare('INSERT INTO districts(id,name,state) VALUES (1,?,?)').run('Kozhikode', 'Kerala');
     const panch = [
@@ -570,10 +574,68 @@ export function seed({ force = false } = {}) {
     ad('Fresh groceries delivered in 30 min','home_banner',3,"date('now','-1 days')","date('now','+20 days')",2870,196,'active');
     ad('List your business free this month','search_top',null,"date('now','-6 days')","date('now','+2 days')",1540,88,'active');
     ad('Diwali specials (ended)','home_banner',4,"date('now','-40 days')","date('now','-20 days')",9800,720,'expired');
-  });
+  }
+  if (restore) { return restoreGuard(seedBody); }
   tx();
   ensureTrialPlan();
   console.log('✅ Seeded Local Link database:', DB_FILE);
+}
+
+/* ---------------------------------------------------------------------------
+   Restore the original shop catalogue (Dec 2026)
+   Some live databases lost the 29 original Kozhikode shops (with their products,
+   services, offers and reviews) while keeping everything else. This puts back only
+   the shops that are missing — matched by id AND slug — plus their own products,
+   services, offers and reviews. It never overwrites or deletes anything, never adds
+   demo logins, and runs once per database (settings key below).
+   --------------------------------------------------------------------------- */
+const RESTORE_KEY = 'seed_shops_restored_v1';
+export function restoreSeedShops({ force = false } = {}) {
+  try {
+    if (!force && db.prepare('SELECT value FROM settings WHERE key=?').get(RESTORE_KEY)) return 0;
+    const n = seed({ restore: true }) || 0;
+    db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)').run(RESTORE_KEY, new Date().toISOString() + ' · ' + n + ' shops');
+    if (n) console.log(`♻️  Restored ${n} original shop(s) and their catalogue.`);
+    return n;
+  } catch (e) { console.warn('⚠️  Shop restore skipped:', e.message); return 0; }
+}
+function restoreGuard(body) {
+  const realPrepare = db.prepare.bind(db), realExec = db.exec.bind(db);
+  const restored = new Set();
+  const SAFE = new Set(['districts', 'panchayaths', 'areas', 'categories', 'subscription_plans']); // reference rows: add if missing
+  const CHILD = new Set(['products', 'services', 'offers', 'reviews']);                              // follow their shop
+  const noop = { run: () => ({ changes: 0, lastInsertRowid: 0 }), get: () => undefined, all: () => [] };
+  db.prepare = (sql) => {
+    const t = (/^\s*INSERT\s+(?:OR\s+\w+\s+)?INTO\s+(\w+)/i.exec(sql) || [])[1];
+    if (t === 'businesses') {
+      const st = realPrepare(sql);
+      return { run: (row) => {
+        if (realPrepare('SELECT id FROM businesses WHERE id=? OR slug=?').get(row.id, row.slug)) return { changes: 0 };
+        restored.add(Number(row.id)); return st.run(row);
+      } };
+    }
+    if (t && SAFE.has(t)) return realPrepare(sql.replace(/^\s*INSERT\s+INTO/i, 'INSERT OR IGNORE INTO'));
+    if (t && CHILD.has(t)) {
+      const st = realPrepare(sql);
+      return { run: (...a) => { const first = Array.isArray(a[0]) ? a[0][0] : a[0]; return restored.has(Number(first)) ? st.run(...a) : { changes: 0 }; } };
+    }
+    if (/^\s*UPDATE\s+businesses\s+SET/i.test(sql) && /WHERE id=\?\s*$/i.test(sql)) {
+      const st = realPrepare(sql);
+      return { run: (...a) => restored.has(Number(a[a.length - 1])) ? st.run(...a) : { changes: 0 } };
+    }
+    if (/^\s*SELECT/i.test(sql)) return realPrepare(sql);
+    return noop; // users (no demo logins), orders, chats, news, settings… are left alone
+  };
+  db.exec = () => {}; // bulk plan updates only applied in a fresh seed
+  try {
+    db.transaction(() => body())();
+  } finally { db.prepare = realPrepare; db.exec = realExec; }
+  // restored shops whose original owner login does not exist are left without an owner (admin can link one)
+  for (const id of restored) {
+    const b = realPrepare('SELECT owner_id FROM businesses WHERE id=?').get(id);
+    if (b && b.owner_id && !realPrepare('SELECT id FROM users WHERE id=?').get(b.owner_id)) realPrepare('UPDATE businesses SET owner_id=NULL WHERE id=?').run(id);
+  }
+  return restored.size;
 }
 // Free Trial — 3 months free for the first 1,000 partner registrations (shown first in the plan picker).
 function ensureTrialPlan() {

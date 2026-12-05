@@ -100,10 +100,11 @@ function promptFor(query, lang) {
     drivers: cat.drivers.map(d=>({id:d.id,name:d.name,type:d.service_type,fare:d.fare_note})),
   };
   const ML = lang === 'ml';
-  const style = ML
+  const only = `LANGUAGE RULE: write ONLY in ${ML ? 'Malayalam (Malayalam script), with common English words in English letters' : 'English'}. Never use Hindi, Tamil or any other language or script, even if the user writes in one. `;
+  const style = only + (ML
     ? `Write the "answer" in natural, everyday spoken Malayalam (Malayalam script), the way a friendly shopkeeper in Kozhikode talks — warm, simple and polite ("ഉണ്ട്", "കിട്ടും", "നോക്കാം"), never stiff textbook Malayalam. ` +
       `Keep shop names, dish names and common English words (biriyani, AC, auto, plumber, offer) as people in Kerala say them, written in English letters. Say prices as "₹250" and ratings as "4.7 റേറ്റിംഗ്". `
-    : `Write the "answer" in clear, friendly Indian English — short sentences, no jargon, the way a helpful local shop assistant would speak. `;
+    : `Write the "answer" in clear, friendly Indian English — short sentences, no jargon, the way a helpful local shop assistant would speak. `);
   const sys = `You are "Ask Local Link", the voice assistant of Local Link — a local marketplace for Kunnamangalam and nearby areas in Kozhikode, Kerala. ` +
     `You help people find shops, food, groceries, home services, local workers and rides, ONLY from the catalogue provided. Never invent shops, prices, timings or delivery times. ` +
     `The user may write or speak in Malayalam, English or a mix (Manglish); understand all of them, including spelling mistakes and transcription errors. ` +
@@ -127,6 +128,11 @@ function hydrate(cat, parsed, source) {
   const results = (parsed.results||[]).map(r => byId[r.type]?.[r.id]).filter(Boolean).slice(0,6);
   return { answer: parsed.answer || 'Here are some local matches.', results, source };
 }
+// Answers must be Malayalam or English only. Any other Indian script (Hindi/Devanagari, Tamil,
+// Kannada, Telugu…) means the model drifted, so the local answer is used instead.
+const OTHER_SCRIPT = /[\u0900-\u0CFF\u0E00-\u0FFF]/;
+const langOk = (t) => !OTHER_SCRIPT.test(String(t || ''));
+function onlyMlEn(out, local) { return out && !langOk(out.answer) ? { ...out, answer: local.answer } : out; }
 async function geminiSearch(query, lang) {
   const local = localSearch(query, lang);
   const { cat, sys } = promptFor(query, lang);
@@ -144,7 +150,7 @@ async function geminiSearch(query, lang) {
   const out = hydrate(cat, await geminiJSON(sys, `Catalogue:\n${JSON.stringify(short)}\n\n${hint}\n\nUser query: "${query}"`), 'gemini');
   if (!out.results.length && local.results.length) return { ...local, answer: out.answer && out.answer.length > 20 ? out.answer : local.answer };
   if (!out.answer || out.answer.length < 8) out.answer = local.answer;
-  return out;
+  return onlyMlEn(out, local);
 }
 async function openaiSearch(query, lang) {
   const { cat, sys, user } = promptFor(query, lang);
@@ -164,7 +170,7 @@ async function openaiSearch(query, lang) {
   });
   if (!resp.ok) throw new Error('OpenAI request failed: ' + resp.status);
   const data = await resp.json();
-  return hydrate(cat, JSON.parse(data.choices[0].message.content), 'openai');
+  return onlyMlEn(hydrate(cat, JSON.parse(data.choices[0].message.content), 'openai'), localSearch(query, lang));
 }
 
 let openaiCoolUntil = 0;
