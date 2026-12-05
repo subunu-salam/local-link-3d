@@ -91,24 +91,49 @@ const SERVICE_CATEGORIES=[
   ['Agriculture','🌱',['Gardener','Farm Worker','Agricultural Consultant']],
   ['Personal & Other Services','🧵',['Tailor','Laundry','Pet Groomer','Other']],
 ].map(([name,icon,subs])=>({name,icon,subs}));
-// Sub-categories for shops that sell goods, keyed by category slug ("Other" is added by the form).
-const GOODS_SUBCATEGORIES={
-  'food-grocery':['Supermarket','Grocery / Provision Store','Bakery','Restaurant / Hotel','Fruits & Vegetables','Meat & Fish','Juice & Cafe'],
-  'shopping':['Clothing & Textiles','Footwear','Jewellery','Mobiles & Electronics','Home Appliances','Furniture','Hardware & Paints','Stationery & Books','Gifts & Toys','Cosmetics'],
-  'healthcare':['Pharmacy / Medical Store','Clinic','Diagnostic Lab','Optical Store','Ayurveda'],
-};
+// Shop (goods) categories — 16 groups shown in the Partner registration (Dec 2026 list).
+// `home` is the customer-app browse category the shop is listed under.
+const SHOP_CATEGORIES=[
+  ['Grocery & Supermarket','🛒','food-grocery',['Supermarket','Grocery Shop','Provision Store','Bakery','Fruits & Vegetables','Wholesale Grocery']],
+  ['Fashion & Clothing','👗','shopping',["Men's Wear","Women's Wear",'Kids Wear','Boutique','Textile Shop','Uniform Shop','Readymade Garments']],
+  ['Jewellery & Accessories','💍','shopping',['Gold Jewellery','Diamond Jewellery','Silver Jewellery','Artificial Jewellery','Watches','Bags','Accessories']],
+  ['Electronics & Mobiles','📱','shopping',['Mobile Phones','Electronics','Computers','Laptops','Mobile Accessories','Home Appliances']],
+  ['Home & Furniture','🛋️','shopping',['Furniture','Home Decor','Kitchenware','Home Appliances','Lighting','Hardware','Household Items']],
+  ['Medical & Healthcare Products','💊','healthcare',['Medical Store','Pharmacy','Surgical Equipment','Medical Supplies','Health Products']],
+  ['Footwear & Leather','👞','shopping',["Men's Footwear","Women's Footwear",'Kids Footwear','Bags','Leather Products']],
+  ['Cosmetics & Beauty Products','💄','shopping',['Cosmetics','Skincare','Haircare','Perfumes','Beauty Products']],
+  ['Building Materials & Hardware','🧱','shopping',['Cement','Steel','Paint Shop','Electrical Shop','Plumbing Materials','Tiles','Sanitaryware']],
+  ['Automobile & Spare Parts','🛞','shopping',['Car Accessories','Bike Accessories','Spare Parts','Tyres','Batteries','Lubricants']],
+  ['Books, Stationery & Gifts','📚','shopping',['Book Shop','Stationery','School Supplies','Gift Shop','Toys','Art Supplies']],
+  ['Food & Bakery Products','🧁','food-grocery',['Bakery','Cake Shop','Sweets','Snacks','Meat Shop','Fish Shop','Dairy Products']],
+  ['Agriculture & Garden Products','🌱','shopping',['Seeds','Fertilizers','Pesticides','Plant Nursery','Gardening Tools','Agricultural Equipment']],
+  ['Pet Supplies','🐾','shopping',['Pet Food','Pet Accessories','Pet Products','Aquarium Supplies']],
+  ['Gifts & Speciality Stores','🎁','shopping',['Handicrafts','Souvenirs','Fancy Store','Party Supplies','Religious Items']],
+  ['Wholesale & Distribution','📦','shopping',['Wholesale Dealers','Distributors','Traders','Suppliers','Bulk Products']],
+].map(([name,icon,home,subs])=>({name,icon,home,subs}));
 const WEEKDAYS=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 const TRIAL_PLAN_ID=4, TRIAL_LIMIT=1000;
 const trialUsed=()=>db.prepare("SELECT COUNT(*) c FROM businesses WHERE source='self' AND plan_id=?").get(TRIAL_PLAN_ID).c;
-function goodsCategories(){
-  return db.prepare("SELECT id,name,slug,icon FROM categories WHERE active=1 AND kind='business' AND slug<>'services' ORDER BY sort").all()
-    .map(c=>({ id:c.id, name:c.name, icon:c.icon, subs:GOODS_SUBCATEGORIES[c.slug]||[] }));
+// Panchayat-level mapping (phase 1). Each local body (grama panchayat / municipality / corporation)
+// gets one Local Link area so a shop is listed under the place it actually registered in.
+// Existing seeded areas are reused when the local body is already known (e.g. Kunnamangalam).
+const _nm=(x)=>String(x||'').toLowerCase().replace(/[^a-z]/g,'');
+function areaForLocalBody(lb, geo){
+  const dRow = db.prepare('SELECT id FROM districts WHERE lower(name)=lower(?)').get(lb.district)
+    || { id: Number(db.prepare('INSERT INTO districts(name,state) VALUES (?,?)').run(lb.district,'Kerala').lastInsertRowid) };
+  const type = lb.type==='Panchayat' ? 'Panchayath' : lb.type;
+  const known = db.prepare('SELECT id,name FROM panchayaths WHERE district_id=?').all(dRow.id)
+    .find(p=>_nm(p.name)===_nm(lb.name) || (_nm(lb.name).length>4 && _nm(p.name).startsWith(_nm(lb.name))));
+  const pId = known ? known.id : Number(db.prepare('INSERT INTO panchayaths(district_id,name,type) VALUES (?,?,?)').run(dRow.id, lb.name, type).lastInsertRowid);
+  const areas = db.prepare('SELECT id,name,lat,lng FROM areas WHERE panchayath_id=? ORDER BY id').all(pId);
+  const main = areas.find(a=>_nm(a.name)===_nm(lb.name)) || areas[0];
+  if (main) { if (main.lat==null && geo) db.prepare('UPDATE areas SET lat=?, lng=? WHERE id=?').run(geo.lat, geo.lng, main.id); return main.id; }
+  return Number(db.prepare('INSERT INTO areas(panchayath_id,name,lat,lng) VALUES (?,?,?,?)').run(pId, lb.name, geo?geo.lat:null, geo?geo.lng:null).lastInsertRowid);
 }
 app.get('/api/partner/register/options', (_req, res) => {
   const used=trialUsed();
   res.json({
-    categories: goodsCategories(), service_categories: SERVICE_CATEGORIES, districts: KERALA_DISTRICTS, weekdays: WEEKDAYS,
-    areas: db.prepare('SELECT a.id, a.name, a.lat, a.lng, p.name panchayath, d.name district FROM areas a LEFT JOIN panchayaths p ON p.id=a.panchayath_id LEFT JOIN districts d ON d.id=p.district_id ORDER BY a.name').all(),
+    shop_categories: SHOP_CATEGORIES.map(({name,icon,subs})=>({name,icon,subs})), service_categories: SERVICE_CATEGORIES, districts: KERALA_DISTRICTS, weekdays: WEEKDAYS,
     plans: db.prepare('SELECT id,name,price,period,tagline FROM subscription_plans ORDER BY sort').all(),
     trial: { plan_id: TRIAL_PLAN_ID, limit: TRIAL_LIMIT, used, available: used < TRIAL_LIMIT },
   });
@@ -164,15 +189,16 @@ app.post('/api/partner/register', (req, res) => {
   let cat, catLabel, subcategory, details={};
   if (ptype==='goods') {
     if (!biz) return E('Please enter your shop name.',1,'business_name');
-    const cats=goodsCategories();
-    if (b.category_id===OTHER) { catLabel=s(b.category_other,60); if(!catLabel) return E('Please type your shop category.',1,'category_other');
-      cat=db.prepare("SELECT id,name,icon,color1,color2 FROM categories WHERE slug='shopping'").get(); details.category_other=catLabel; }
-    else { const c=cats.find(x=>x.id===Number(b.category_id)); if(!c) return E('Please choose a shop category.',1,'category_id');
-      cat=db.prepare('SELECT id,name,icon,color1,color2 FROM categories WHERE id=?').get(c.id); catLabel=c.name;
-      if (b.subcategory===OTHER) { subcategory=s(b.subcategory_other,60); if(!subcategory) return E('Please type your shop sub-category.',1,'subcategory_other'); details.subcategory_other=subcategory; }
-      else { subcategory=c.subs.includes(b.subcategory)?b.subcategory:''; } }
-    if (b.category_id===OTHER) { subcategory=s(b.subcategory_other,60)||catLabel; }
-    if (!subcategory) return E('Please choose a shop sub-category.',1,'subcategory');
+    let home='shopping';
+    if (b.shop_category===OTHER) { catLabel=s(b.category_other,60); if(!catLabel) return E('Please type your shop category.',1,'category_other');
+      details.category_other=catLabel; subcategory=s(b.subcategory_other,60)||catLabel; }
+    else { const sc=SHOP_CATEGORIES.find(c=>c.name===b.shop_category); if(!sc) return E('Please choose a shop category.',1,'shop_category');
+      catLabel=sc.name; home=sc.home;
+      if (b.shop_subcategory===OTHER) { subcategory=s(b.subcategory_other,60); if(!subcategory) return E('Please type your shop sub-category.',1,'subcategory_other'); details.subcategory_other=subcategory; }
+      else subcategory=sc.subs.includes(b.shop_subcategory)?b.shop_subcategory:''; }
+    if (!subcategory) return E('Please choose a shop sub-category.',1,'shop_subcategory');
+    cat=db.prepare('SELECT id,name,icon,color1,color2 FROM categories WHERE slug=?').get(home) || db.prepare("SELECT id,name,icon,color1,color2 FROM categories WHERE kind='business' ORDER BY sort").get();
+    details.shop_category=catLabel;
   } else {
     if (b.service_category===OTHER) { catLabel=s(b.category_other,60); if(!catLabel) return E('Please type your service category.',1,'category_other'); details.category_other=catLabel;
       subcategory=s(b.subcategory_other,60)||catLabel; }
@@ -190,14 +216,19 @@ app.post('/api/partner/register', (req, res) => {
   if (!ownerPhone) return E('Please enter 10 digit number',1,'phone');
   if (!whatsapp) return E('Please enter 10 digit number',1,'whatsapp');
   const email=s(b.email,120).toLowerCase(); if (email && !/^\S+@\S+\.\S+$/.test(email)) return E('Please enter a valid email address.',1,'email');
-  const password=String(b.password||''); if (password.length < 6) return E('Password must be at least 6 characters.',1,'password');
+  // Partners sign in with their mobile number and a 4-digit PIN (entered twice in the form)
+  const pin=String(b.pin??'').trim(); if (!/^\d{4}$/.test(pin)) return E('Please set a 4-digit PIN.',1,'pin');
+  if (String(b.pin_confirm??'').trim()!==pin) return E('The two PINs do not match.',1,'pin_confirm');
   // location — every field comes from a fixed list
   const district=s(b.district,40); if (!KERALA_DISTRICTS.includes(district)) return E('Please choose your district.',1,'district');
   const lb=localBody(b.local_body_id); if (!lb || lb.district!==district) return E('Please choose your panchayat / municipality / corporation.',1,'local_body_id');
-  let locality;
-  if (b.locality===OTHER || !lb.wards.length) { locality=s(b.locality_other,120); if(!locality) return E('Please type your locality.',1,'locality_other'); details.locality_other=true; }
-  else { locality=lb.wards.includes(b.locality)?b.locality:''; if(!locality) return E('Please choose your locality.',1,'locality'); }
-  const area_id=Number(b.area_id); if (!db.prepare('SELECT id FROM areas WHERE id=?').get(area_id)) return E('Please choose your nearest Local Link area.',1,'area_id');
+  // Phase 1: shops are mapped to their panchayat / municipality / corporation. Locality is optional
+  // (kept for the address and for later locality-level mapping once there is enough data).
+  let locality='';
+  if (b.locality===OTHER) { locality=s(b.locality_other,120); if (locality) details.locality_other=true; }
+  else if (b.locality) { locality=lb.wards.includes(b.locality)?b.locality:''; }
+  const geo={ lat:Number(b.lat), lng:Number(b.lng) };
+  const area_id=areaForLocalBody(lb, Number.isFinite(geo.lat)&&Number.isFinite(geo.lng)&&geo.lat?geo:null);
   const maps=s(b.maps_url,500), pincode=s(b.pincode,6); if (pincode && !/^\d{6}$/.test(pincode)) return E('Pincode must be 6 digits.',1,'pincode');
   // optional: timings & photos
   let days=WEEKDAYS.slice(0,6);
@@ -225,7 +256,7 @@ app.post('/api/partner/register', (req, res) => {
   let uid, bid;
   const tx = db.transaction(() => {
     const u = db.prepare("INSERT INTO users(name,email,phone,password_hash,role,avatar_color,area_id) VALUES (?,?,?,?,'business_partner','#0B5A55',?)")
-      .run(name, email||null, ownerPhone, bcrypt.hashSync(password, 10), area_id);
+      .run(name, email||null, ownerPhone, bcrypt.hashSync(pin, 10), area_id);
     uid = Number(u.lastInsertRowid);
     const bizName = biz || name;
     const slug = bizName.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/(^-|-$)/g,'').slice(0,50)+'-'+Math.random().toString(36).slice(2,6);
@@ -235,7 +266,7 @@ app.post('/api/partner/register', (req, res) => {
         partner_type,reg_details,cover_url,logo_url)
       VALUES (?,?,?,?,?,?,?,?,?,?,0,0,2,?,?,?,?,?,'pending','pending',?,0,?,?,?,?,?,?,?,?,?,?,?,?,'self',?,?,?,?)`)
       .run(uid, bizName, slug, cat.id, subcategory, area_id, description||null,
-        shopPhone, whatsapp, address||[locality, lb.name, district].join(', '),
+        shopPhone, whatsapp, address||[locality, lb.name, district].filter(Boolean).join(', '),
         icon, cat.color1, cat.color2, toMin(b.open_time,540), toMin(b.close_time,1290), plan_id,
         (methods.length?methods:['cash']).join(','), methods.includes('upi') ? (s(b.upi_id,60)||null) : null,
         name, email||null, pincode||null, s(b.landmark,120)||null, gstin||null, s(b.fssai,20)||null, s(b.trade_license,40)||null,
@@ -245,7 +276,7 @@ app.post('/api/partner/register', (req, res) => {
     db.prepare("INSERT INTO notifications(user_id,type,title,body) VALUES (?,?,?,?)").run(uid,'announcement','Under review',
       `Thanks for registering ${bizName}. Your application is under review — usually 24–48 hours. You can look around the app meanwhile; adding products unlocks once you're approved.`);
     for (const a of db.prepare("SELECT id FROM users WHERE role IN ('admin','super_admin')").all())
-      db.prepare("INSERT INTO notifications(user_id,type,title,body) VALUES (?,?,?,?)").run(a.id,'partner_application','New partner registration',`${bizName} (${ptype==='service'?'Service':'Goods'} · ${catLabel} · ${subcategory}) — ${locality}, ${lb.name}. Waiting for approval.`);
+      db.prepare("INSERT INTO notifications(user_id,type,title,body) VALUES (?,?,?,?)").run(a.id,'partner_application','New partner registration',`${bizName} (${ptype==='service'?'Service':'Shop'} · ${catLabel} · ${subcategory}) — ${[locality, lb.name].filter(Boolean).join(', ')}. Waiting for approval.`);
   });
   try { tx(); } catch (e) { return res.status(500).json({ error:'Could not register right now. Please try again.' }); }
   const user = db.prepare('SELECT * FROM users WHERE id=?').get(uid);
@@ -915,7 +946,8 @@ app.post('/api/admin/partners', adminOnly, (req, res) => {
   let { name, email, phone, password, business_id, plan_id } = req.body || {};
   name=(name||'').trim(); email=(email||'').trim().toLowerCase(); phone=(phone||'').trim();
   if (!name || !email || !phone) return res.status(400).json({ error: 'Name, email and phone are required.' });
-  if (!password || password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+  password = String(password||'').trim(); // partners sign in with a 4-digit PIN
+  if (!/^\d{4}$/.test(password)) return res.status(400).json({ error: 'The partner PIN must be 4 digits.' });
   if (db.prepare('SELECT id FROM users WHERE email=? OR phone=?').get(email, phone)) return res.status(409).json({ error: 'A user already exists with this email or phone.' });
   const hash = bcrypt.hashSync(password, 10);
   const info = db.prepare("INSERT INTO users(name,email,phone,password_hash,role,avatar_color) VALUES (?,?,?,?,'business_partner','#0B5A55')").run(name, email, phone, hash);

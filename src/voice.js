@@ -47,7 +47,8 @@ export async function transcribe(b64, mime, lang) {
   const d = await callAny('text', TEXT_MODELS(), { contents: [{ role: 'user', parts: [
     { inlineData: { mimeType: mime || 'audio/webm', data: b64 } },
     { text: `Transcribe this short voice request from a customer in Kerala. It is most likely ${lang === 'en' ? 'English' : 'Malayalam'}, possibly mixed with English words. ` +
-            'Write Malayalam in Malayalam script and English words in English. Return ONLY the words spoken, nothing else. If there is no speech, return an empty string.' } ] }],
+            'Write Malayalam in Malayalam script and English words in English. Never write Hindi/Devanagari or any other script: if a word is in another language, write it in English letters. ' +
+            'Return ONLY the words spoken, nothing else. If there is no speech, return an empty string.' } ] }],
     generationConfig: { temperature: 0, maxOutputTokens: 200, thinkingConfig: { thinkingBudget: 0 } } }, 12000);
   return partsOf(d).map(p => p.text || '').join('').trim().replace(/^["“]|["”]$/g, '');
 }
@@ -78,9 +79,14 @@ export function speak(text, lang) {
   if (cache.size > 200) cache.delete(cache.keys().next().value);
   return p;
 }
+// The voice speaks Malayalam or English only: drop any other script before speaking, and tell the
+// TTS model the language so it never reads the reply out in Hindi.
+const NOT_ML_EN = /[\u0900-\u0CFF\u0E00-\u0FFF]+/g;
 async function speakNow(text, lang) {
-  text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 600);
-  const d = await callAny('tts', TTS_MODELS(), { contents: [{ parts: [{ text }] }],
+  text = String(text || '').replace(NOT_ML_EN, ' ').replace(/\s+/g, ' ').trim().slice(0, 600);
+  if (!text) throw new Error('nothing to say');
+  const say = (lang === 'ml' ? 'Say in Malayalam, with a natural Kerala accent, exactly as written: ' : 'Say in clear Indian English, exactly as written: ') + text;
+  const d = await callAny('tts', TTS_MODELS(), { contents: [{ parts: [{ text: say }] }],
     generationConfig: { temperature: 0, responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceFor(lang) } } } } }, 30000, d => partsOf(d).some(p => p.inlineData && p.inlineData.data));
   const part = partsOf(d).find(p => p.inlineData && p.inlineData.data);
   if (!part) throw new Error('no audio');
