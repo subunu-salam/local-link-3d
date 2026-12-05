@@ -296,7 +296,10 @@ const GI = {
   send:_s+'<path d="M4.5 12 20 5l-6.5 15-2.2-6.3L4.5 12Z"/></svg>',
 };
 Object.assign(GI, { search:I.search, heart:I.heart, star:I.star, bell:I.bell, bag:I.bag, tag:I.tag, users:I.users, user:I.user, pin:I.pin, cog:I.cog });
-const CAT_ICON = { 'food-grocery':'fork','shopping':'shirt','services':'wrench','workers':'helmet','transport':'car','healthcare':'cross','local-info':'building','news':'news','events':'calendar','classifieds':'percent' };
+const CAT_ICON = { 'food-grocery':'fork','shopping':'shirt','services':'wrench','workers':'helmet','transport':'car','healthcare':'cross','local-info':'building','news':'news','events':'calendar','classifieds':'percent',
+  'grocery-supermarket':'cart','fashion-clothing':'shirt','jewellery-accessories':'diamond','electronics-mobiles':'device','home-furniture':'store',
+  'medical-healthcare':'cross','footwear-leather':'shirt','cosmetics-beauty':'sparkles','building-hardware':'nut','automobile-spares':'car',
+  'books-stationery':'news','food-bakery':'bread','agriculture-garden':'leaf','pet-supplies':'store','gifts-speciality':'sparkles','wholesale-distribution':'package' };
 const SUB_ICON = [
   [/restaurant|hotel|biriyani|meals|cafe|café|dining|food/,'fork'],
   [/grocery|supermarket|super ?market|hypermarket|provision|mart/,'cart'],
@@ -893,7 +896,18 @@ SCREENS.location = (el) => {
       <span class="chev" style="align-self:center;color:var(--faint);width:18px">${I.chev}</span></button>`; }).join('');
   el.querySelectorAll('[data-area]').forEach(b=>b.onclick=()=>pickArea(Number(b.dataset.area), b.dataset.name));
 };
+// "Kunnamangalam, Kozhikode · 673571" — district from the area's panchayat, PIN code when detected
+function areaDistrict(id){ try{ const a=(ref.areas||[]).find(x=>x.id==(id??state.areaId)); const p=a&&(ref.panchayaths||[]).find(x=>x.id===a.panchayath_id);
+  const d=p&&(ref.districts||[]).find(x=>x.id===p.district_id); return d?d.name:'Kozhikode'; }catch(e){ return 'Kozhikode'; } }
+function areaPlace(){ const pin=localStorage.getItem('ll_pincode'); return pin ? state.areaName+' · '+pin : state.areaName+', '+areaDistrict(); }
+// Detect the customer's PIN code: from GPS when they share location, otherwise from the area they picked
+async function detectPincode(lat,lng){
+  try{ const r = lat!=null ? await api(`/geo/reverse?lat=${lat}&lng=${lng}`) : await api(`/geo/pincode?district=${encodeURIComponent(areaDistrict())}&locality=${encodeURIComponent(state.areaName)}`);
+    if(r&&/^\d{6}$/.test(r.pincode||'')){ localStorage.setItem('ll_pincode',r.pincode); localStorage.setItem('ll_pincode_area',String(state.areaId));
+      document.querySelectorAll('[data-place]').forEach(e=>e.textContent=areaPlace()); } }catch(e){}
+}
 function pickArea(id,name){ state.areaId=id; state.areaName=name; state.onboarded=true;
+  if(localStorage.getItem('ll_pincode_area')!==String(id)){ localStorage.removeItem('ll_pincode'); setTimeout(()=>detectPincode(),0); }
   localStorage.setItem('ll_area',id); localStorage.setItem('ll_area_name',name); localStorage.setItem('ll_onboarded','1');
   const dest = state.introSeen ? 'home' : 'intro';
   nav.customer=[{name:dest}]; routeRender(); toast('Location set to '+name); }
@@ -904,7 +918,7 @@ function qcHeader(active){
     <div class="qc-top">
       <button class="qc-eta" data-tabnav-loc aria-label="Delivering to ${esc(state.areaName)}. Change area">
         <small>Local Link in</small><b>15 minutes</b>
-        <span>${I.pin}<em>${esc(state.areaName)}, Kozhikode</em>${I.chev.replace('m9 6 6 6-6 6','m6 9 6 6 6-6')}</span></button>
+        <span>${I.pin}<em data-place>${esc(areaPlace())}</em>${I.chev.replace('m9 6 6 6-6 6','m6 9 6 6 6-6')}</span></button>
       <div class="qc-acts">${custControls()}<button class="qc-ico" data-nav="saved" aria-label="Saved items">${I.heart}</button></div>
     </div>
     <div class="qc-search"><span aria-hidden="true">${I.search}</span>
@@ -2013,7 +2027,7 @@ SCREENS.p_register = async (el) => {
       ${lb&&lb.wards>0?pick('locality','Locality / place (optional)',D.locality===PREG_OTHER?'Other':D.locality,'Choose locality'):''}
       ${D.locality===PREG_OTHER||(lb&&lb.wards===0)?inp('locality_other','Locality / place (optional)','placeholder="e.g. Pantheerankavu" maxlength="120" autocomplete="off"'):''}
       ${ta('address','Address','Building, street — filled from your location')}
-      ${sect('addr','Pincode & landmark','Optional',half(inp('pincode','Pincode','inputmode="numeric" maxlength="6" placeholder="673571" autocomplete="off"'),inp('landmark','Nearby landmark','placeholder="Near…" autocomplete="off"')))}
+      ${half(inp('pincode','PIN code','inputmode="numeric" maxlength="6" placeholder="Detected automatically" autocomplete="off"',D.pinAuto&&D.pincode?'Detected from your location — edit if needed':''),inp('landmark','Nearby landmark (optional)','placeholder="Near…" autocomplete="off"'))}
       ${sect('hours','Timings & availability','Optional',`<div class="field"><label>Available days</label><div class="preg-days">${days.map(d=>`<label><input type="checkbox" data-day="${d}" ${D.available_days.includes(d)?'checked':''}/><span>${d.slice(0,3)}</span></label>`).join('')}</div></div>
           ${half(F('open_time','Opening time',`<div class="input"><input id="open_time" data-k="open_time" type="time" value="${val('open_time')}"/></div>`),F('close_time','Closing time',`<div class="input"><input id="close_time" data-k="close_time" type="time" value="${val('close_time')}"/></div>`))}
           ${sel('weekly_holiday','Weekly holiday',['None',...days],'Choose')}
@@ -2065,7 +2079,7 @@ SCREENS.p_register = async (el) => {
     if(!D.district) e.district='Choose your district';
     else if(!D.local_body_id) e.local_body_id='Choose your local body';
 
-    if(D.pincode&&!/^\d{6}$/.test(D.pincode)) { e.pincode='Pincode must be 6 digits'; D.open.addr=true; }
+    if(D.pincode&&!/^\d{6}$/.test(D.pincode)) e.pincode='PIN code must be 6 digits';
     if(D.email&&!/^\S+@\S+\.\S+$/.test(D.email)) { e.email='Enter a valid email'; D.open.about=true; }
     const y=Number(D.year_established); if(D.year_established&&!(y>=1900&&y<=new Date().getFullYear())) { e.year_established='Enter a valid year'; D.open.about=true; }
     return e; };
@@ -2144,11 +2158,21 @@ SCREENS.p_register = async (el) => {
     el.querySelectorAll('[data-day]').forEach(c=>c.onchange=()=>{ D.available_days=days.filter(d=>{ const x=el.querySelector(`[data-day="${d}"]`); return x&&x.checked; }); });
     el.querySelectorAll('[data-photo]').forEach(f=>f.onchange=async()=>{ sync(); const file=f.files&&f.files[0]; if(!file) return;
       try{ D[f.dataset.photo]=await readImageFile(file,1000); draw(); }catch(e){ toast('Could not read that image — try another photo'); } });
-    const gl=$('#pgloc'); if(gl) gl.onclick=()=>{ sync(); if(!navigator.geolocation) return toast('Location not available on this device');
+    // PIN code is detected automatically: from the phone's location when access is already allowed,
+    // otherwise from the panchayat / locality the person picks (India Post directory).
+    const autoPin=async()=>{ if(D.pincode||!D.district||!D.local_body_id) return; const key=D.local_body_id+'|'+(D.locality||'');
+      if(D._pinKey===key) return; D._pinKey=key;
+      try{ const r=await api(`/geo/pincode?district=${encodeURIComponent(D.district)}&local_body_id=${encodeURIComponent(D.local_body_id)}&locality=${encodeURIComponent(D.locality&&D.locality!==PREG_OTHER?D.locality:(D.locality_other||''))}`);
+        if(r.pincode&&!D.pincode){ D.pincode=r.pincode; D.pinAuto=true; const i=el.querySelector('#pincode'); if(i) i.value=r.pincode; else draw(); } }catch(e){} };
+    const gl=$('#pgloc');
+    if(gl&&!D.lat&&!D._autoLoc&&navigator.permissions&&navigator.geolocation){ D._autoLoc=1;
+      navigator.permissions.query({name:'geolocation'}).then(st=>{ if(st.state==='granted') gl.click(); }).catch(()=>{}); }
+    if(D.step===1) autoPin();
+    if(gl) gl.onclick=()=>{ sync(); if(!navigator.geolocation) return toast('Location not available on this device');
       gl.disabled=true; gl.querySelector('b').textContent='Finding your location…';
       navigator.geolocation.getCurrentPosition(async p=>{ const lat=p.coords.latitude, lng=p.coords.longitude; D.lat=lat; D.lng=lng; D.maps_url=`https://www.google.com/maps?q=${lat.toFixed(6)},${lng.toFixed(6)}`;
         try{ const r=await api(`/geo/reverse?lat=${lat}&lng=${lng}`);
-          if(r.address&&!D.address) D.address=r.address; if(r.pincode&&!D.pincode) D.pincode=r.pincode;
+          if(r.address&&!D.address) D.address=r.address; if(r.pincode&&(!D.pincode||D.pinAuto)){ D.pincode=r.pincode; D.pinAuto=true; }
           if(r.district){ if(D.district!==r.district){ D.district=r.district; D.local_body_id=''; D.locality=''; } await loadLb(r.district); }
           if(r.local_body_id&&!D.local_body_id){ D.local_body_id=r.local_body_id; await loadLoc(r.local_body_id); }
           toast(r.local_body_id?'Address filled from your location':'Address filled — please choose your local body');
@@ -3454,7 +3478,7 @@ SCREENS.home = async (el) => {
   <header class="cx-hero">${photoLayer(hero)}<span class="cx-hshade"></span>
     <div class="cx-htop">
       <button class="cx-av" data-tabnav="account" aria-label="Account">${nm?esc(nm[0]):logoMark(26)}</button>
-      <button class="cx-loc" data-tabnav-loc aria-label="Change area"><small>Your location</small><b>${I.pin}${esc(state.areaName)} ${I.chev.replace('m9 6 6 6-6 6','m6 9 6 6 6-6')}</b></button>
+      <button class="cx-loc" data-tabnav-loc aria-label="Change area"><small>Your location</small><b>${I.pin}<span data-place>${esc(areaPlace())}</span> ${I.chev.replace('m9 6 6 6-6 6','m6 9 6 6 6-6')}</b></button>
       <span style="flex:1"></span>${custControls()}
       <button class="cx-ib glass" data-nav="notifications" aria-label="Notifications">${I.bell}</button></div>
     <div class="cx-hello"><span class="cx-brandline">${logoMark(22)}<b>Local</b><b>Link</b></span><h1>${nm?`Hi ${esc(nm)}, `:''}what do you<br>need today?</h1></div>
@@ -3773,7 +3797,7 @@ SCREENS.home = async (el) => {
       ${custControls()}
       <button class="lv-hb" data-nav="notifications" aria-label="Notifications">${I.bell}<i class="lv-dot"></i></button>
       <button class="lv-av" data-tabnav="account" aria-label="Account">${nm?esc(nm[0]):I.user}</button></div>
-    <button class="lv-loc" data-tabnav-loc>${I.pin}<b>${esc(state.areaName)}</b>${I.chev.replace('m9 6 6 6-6 6','m6 9 6 6 6-6')}</button>
+    <button class="lv-loc" data-tabnav-loc>${I.pin}<b data-place>${esc(areaPlace())}</b>${I.chev.replace('m9 6 6 6-6 6','m6 9 6 6 6-6')}</button>
     <div class="lv-search"><button class="lv-stxt" data-nav="searchScreen">${I.search}<span id="rotsq">Search shops, food, groceries…</span></button><button class="lv-mic" id="askHome" aria-label="Ask by voice">${GI.mic}</button></div>
     <nav class="lv-tabs" id="lvTabs" role="tablist"><i class="lv-tind"></i>${tabs.map((t,k)=>`<button role="tab" class="${k?'':'on'}" data-hs="${t.slug}" aria-selected="${!k}"><span>${t.ic}</span>${esc(t.name)}</button>`).join('')}</nav>
   </header>
@@ -4272,7 +4296,7 @@ SCREENS.location=(el)=>{
     const nearest=(lat,lng)=>{ let best=null,bd=1e9; ref.areas.forEach(a=>{ if(a.lat==null) return; const d=(a.lat-lat)**2+(a.lng-lng)**2; if(d<bd){bd=d;best=a;} }); return best; };
     const done=a=>{ localStorage.setItem('ll_area_set','1'); if(a) pickArea(a.id,a.name); else { b.classList.remove('busy'); b.disabled=false; toast('Could not match your location — please pick your area'); } };
     if(!navigator.geolocation) return done(null);
-    navigator.geolocation.getCurrentPosition(p=>done(nearest(p.coords.latitude,p.coords.longitude)),()=>{ b.classList.remove('busy'); b.disabled=false; toast('Location is off — please pick your area below'); },{timeout:6000,maximumAge:600000}); };
+    navigator.geolocation.getCurrentPosition(p=>{ const a=nearest(p.coords.latitude,p.coords.longitude); done(a); if(a){ localStorage.setItem('ll_pincode_area',String(a.id)); detectPincode(p.coords.latitude,p.coords.longitude); } },()=>{ b.classList.remove('busy'); b.disabled=false; toast('Location is off — please pick your area below'); },{timeout:6000,maximumAge:600000}); };
 };
 // onboarding ends at location the first time
 const _lvIntro=SCREENS.intro;
@@ -4624,7 +4648,7 @@ SCREENS.home=async(el)=>{
   const Q=[['Shops','🛍️','category',{slug:'shopping'}],['Food','🍔','category',{slug:'food-grocery',vfilter:'food',vlabel:'Food & Restaurants'}],['Grocery','🛒','category',{slug:'food-grocery',vfilter:'grocery',vlabel:'Grocery'}],['Services','🛠️','category',{slug:'services'}],['More','✨','categories',{}]];
   el.innerHTML=`<header class="lx-head"><div class="lx-htop"><span class="lx-brand">${logoMark(30)}<b>Local</b><b>Link</b></span><span style="flex:1"></span>
       <button class="lx-hb" data-nav="notifications" aria-label="Notifications">${I.bell}<i></i></button><button class="lx-av" data-tabnav="account" aria-label="Account">${nm?esc(nm[0]):I.user}</button></div>
-    <button class="lx-loc2" data-tabnav-loc>${I.pin}<b>${esc(state.areaName)}, Kozhikode</b>${I.chev.replace('m9 6 6 6-6 6','m6 9 6 6 6-6')}</button>
+    <button class="lx-loc2" data-tabnav-loc>${I.pin}<b data-place>${esc(areaPlace())}</b>${I.chev.replace('m9 6 6 6-6 6','m6 9 6 6 6-6')}</button>
     <div class="lx-search"><button class="lx-stxt" data-nav="searchScreen">${I.search}<span id="rotsq">Search for shops, food, services…</span></button><button class="lx-mic" id="askHome" aria-label="Voice search">${GI.mic}</button></div>
     <nav class="lx-quick">${Q.map((q,k)=>`<button data-q="${k}" style="--n:${k}"><span>${q[1]}</span>${q[0]}</button>`).join('')}</nav></header>
   <div id="orderPill"></div>
@@ -4814,7 +4838,7 @@ SCREENS.home=async(el)=>{
   const C=[['🧺','Grocery','category',{slug:'food-grocery',vfilter:'grocery',vlabel:'Grocery'}],['🍔','Food','category',{slug:'food-grocery',vfilter:'food',vlabel:'Food & Restaurants'}],['🛍️','Shopping','category',{slug:'shopping'}],['🛠️','Services','category',{slug:'services'}],['👷','Workers','category',{slug:'workers'}],['💊','Health','category',{slug:'healthcare'}],['🛺','Rides','category',{slug:'transport'}],['✨','All','categories',{}]];
   el.innerHTML=`<header class="vbx-hd">
       <div class="vbx-row"><span class="vbx-brand">${logoMark(30)}<b>Local</b><b>Link</b></span><span class="vbx-tag">Shop it · Local it</span></div>
-      <div class="vbx-row"><button class="vbx-loc" data-tabnav-loc><span class="vbx-lico">${I.pin}</span><span><small>Delivering in <em class="vbx-open">Open now</em></small><b>${esc(state.areaName)}, Kozhikode</b></span></button>
+      <div class="vbx-row"><button class="vbx-loc" data-tabnav-loc><span class="vbx-lico">${I.pin}</span><span><small>Delivering in <em class="vbx-open">Open now</em></small><b data-place>${esc(areaPlace())}</b></span></button>
         <button class="vbx-lang" id="lng" aria-label="Language">${state.lang==='ml'?'EN':'മ'}</button><button class="vbx-lang" data-nav="notifications" aria-label="Notifications">${I.bell}</button></div>
       <div class="vbx-srch"><button class="vbx-stxt" data-nav="searchScreen">${I.search}<span id="rotsq">Try “biriyani near me”</span></button><button class="vbx-mic" id="askHome" aria-label="Ask by voice"><span class="w"></span><span class="w w2"></span>${GI.mic}</button></div></header>
     <div id="orderPill"></div>
@@ -4888,15 +4912,20 @@ SCREENS.intro=(el)=>{
 };
 
 /* ---------- CATEGORIES: real photos, equal tiles ---------- */
+const SHOP_PX={'grocery-supermarket':'grocery','fashion-clothing':'fashion','jewellery-accessories':'shopping','medical-healthcare':'pharmacy','food-bakery':'cake','agriculture-garden':'veg','wholesale-distribution':'market','cosmetics-beauty':'salon'};
 SCREENS.categories=async(el)=>{
+  const SHOPS=(ref.categories||[]).filter(c=>c.kind==='business'&&c.sort>=20); // the 16 shop categories (Dec 2026)
   const T=[['Grocery','grocery','🧺','category',{slug:'food-grocery',vfilter:'grocery',vlabel:'Grocery'}],['Food & Restaurants','food','🍛','category',{slug:'food-grocery',vfilter:'food',vlabel:'Food & Restaurants'}],
     ['Pharmacy','pharmacy','💊','category',{slug:'healthcare'}],['Home Services','services','🛠️','category',{slug:'services'}],['Local Workers','workers','👷','category',{slug:'workers'}],['Fashion & Jewellery','fashion','💍','category',{slug:'shopping'}],
     ['Rides & Transport','transport','🛺','category',{slug:'transport'}],['Local Info','info','🏛️','localinfo',{}],['Events','events','🎉','events',{}],['Local News','news','📰','news',{}]];
   el.innerHTML=`<header class="lx-bar"><button class="lv-ib" id="__back" aria-label="Back">${I.back}</button><h1>Categories</h1><button class="lv-ib" data-nav="searchScreen" aria-label="Search">${I.search}</button></header>
     <div class="px-cgrid">${T.map((c,k)=>`<button class="px-ctile" data-k="${k}" style="--n:${k}"><span class="px-cimg">${pxImg(c[1],c[2],420,320)}</span><b>${esc(c[0])}</b><i>${I.chev}</i></button>`).join('')}</div>
+    ${SHOPS.length?`<div class="vbx-sh"><h2>Shop by category</h2></div>
+    <div class="px-cgrid">${SHOPS.map((c,k)=>`<button class="px-ctile" data-shop="${esc(c.slug)}" style="--n:${Math.min(k,10)}"><span class="px-cimg">${pxImg(SHOP_PX[c.slug]||'shopping',c.icon||'🛍️',420,320)}</span><b>${esc(catLabel(c))}</b><i>${I.chev}</i></button>`).join('')}</div>`:''}
     <div class="vbx-sh"><h2>Popular nearby stores</h2></div><div class="lv-list" id="pop">${skeletonRow(3)}</div><div style="height:16px"></div>`;
   const bk=$('#__back'); bk.onclick=stack().length>1?back:()=>setTab('home');
   el.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{ const c=T[b.dataset.k]; buzz(); go(c[3],c[4]); });
+  el.querySelectorAll('[data-shop]').forEach(b=>b.onclick=()=>{ buzz(); go('category',{slug:b.dataset.shop}); });
   const biz=await api('/businesses'); $('#pop').innerHTML=biz.slice().sort((a,b)=>(b.rating||0)-(a.rating||0)).slice(0,6).map(lvStoreRow).join('');
 };
 SCREENS.explore=SCREENS.categories;

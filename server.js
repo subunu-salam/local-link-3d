@@ -92,6 +92,8 @@ const SERVICE_CATEGORIES=[
   ['Personal & Other Services','🧵',['Tailor','Laundry','Pet Groomer','Other']],
 ].map(([name,icon,subs])=>({name,icon,subs}));
 // Shop (goods) categories — 16 groups shown in the Partner registration (Dec 2026 list).
+// Each is also a customer-app category (slug); `home` is the broader browse category it rolls up into.
+import { SHOP_SLUGS } from './src/db.js';
 // `home` is the customer-app browse category the shop is listed under.
 const SHOP_CATEGORIES=[
   ['Grocery & Supermarket','🛒','food-grocery',['Supermarket','Grocery Shop','Provision Store','Bakery','Fruits & Vegetables','Wholesale Grocery']],
@@ -110,7 +112,10 @@ const SHOP_CATEGORIES=[
   ['Pet Supplies','🐾','shopping',['Pet Food','Pet Accessories','Pet Products','Aquarium Supplies']],
   ['Gifts & Speciality Stores','🎁','shopping',['Handicrafts','Souvenirs','Fancy Store','Party Supplies','Religious Items']],
   ['Wholesale & Distribution','📦','shopping',['Wholesale Dealers','Distributors','Traders','Suppliers','Bulk Products']],
-].map(([name,icon,home,subs])=>({name,icon,home,subs}));
+].map(([name,icon,home,subs])=>({name,icon,home,subs,slug:SHOP_SLUGS[name]}));
+// Browse category → the shop categories listed inside it (Shopping shows Fashion, Electronics…)
+const CHILD_CATS = SHOP_CATEGORIES.reduce((m,c)=>{ (m[c.home]=m[c.home]||[]).push(c.slug); return m; },{});
+const catSlugs = (slug) => [slug, ...(CHILD_CATS[slug]||[])];
 const WEEKDAYS=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 const TRIAL_PLAN_ID=4, TRIAL_LIMIT=1000;
 const trialUsed=()=>db.prepare("SELECT COUNT(*) c FROM businesses WHERE source='self' AND plan_id=?").get(TRIAL_PLAN_ID).c;
@@ -153,7 +158,7 @@ app.get('/api/geo/reverse', async (req, res) => {
   if(!(lat>=8 && lat<=13.2 && lng>=74.5 && lng<=77.6)) return res.status(400).json({ error:'That location is outside Kerala.' });
   const out={ lat, lng, address:'', pincode:'', district:'', local_body_id:null, names:[] };
   try{
-    const key=process.env.GOOGLE_MAPS_API_KEY||process.env.GOOGLE_PLACES_API_KEY;
+    const key=googleKey();
     if(key){
       const r=await fetch(`https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&key=${key}`); const j=await r.json();
       const g=(j.results||[])[0];
@@ -171,7 +176,31 @@ app.get('/api/geo/reverse', async (req, res) => {
   out.district=KERALA_DISTRICTS.find(d=>out.district.toLowerCase().replace(/[^a-z]/g,'').includes(d.toLowerCase().slice(0,6)))||'';
   if(out.district) out.local_body_id=matchLocalBody(out.district,...out.names);
   out.pincode=String(out.pincode).replace(/\D/g,'').slice(0,6);
+  // Map services often have no postcode for rural Kerala: look the place up in India Post's directory
+  if(!/^\d{6}$/.test(out.pincode) && out.district){ const lb=out.local_body_id && localBody(out.local_body_id);
+    out.pincode=await postPincode([...out.names, lb&&lb.name].filter(Boolean), out.district) || ''; }
   res.json(out);
+});
+// India Post directory: PIN code of a post office by place name, kept to the right district.
+const pinCache=new Map();
+async function postPincode(names, district){
+  for(const raw of [...new Set(names.map(n=>String(n||'').replace(/\b(grama panchayat|panchayat|panchayath|municipality|corporation)\b/ig,'').trim()).filter(n=>n.length>2))].slice(0,4)){
+    const k=raw.toLowerCase()+'|'+district; if(pinCache.has(k)){ if(pinCache.get(k)) return pinCache.get(k); continue; }
+    let pin='';
+    try{ const r=await fetch('https://api.postalpincode.in/postoffice/'+encodeURIComponent(raw),{signal:AbortSignal.timeout(5000)}); const j=await r.json();
+      const offices=((j&&j[0]&&j[0].PostOffice)||[]).filter(o=>/kerala/i.test(o.State||'') && String(o.District||'').toLowerCase().slice(0,5)===district.toLowerCase().slice(0,5));
+      const best=offices.find(o=>String(o.Name||'').toLowerCase()===raw.toLowerCase()) || offices.find(o=>/head post office|sub post office/i.test(o.BranchType||'')) || offices[0];
+      pin=best?String(best.Pincode||''):''; }catch(e){}
+    pinCache.set(k,pin); if(/^\d{6}$/.test(pin)) return pin;
+  }
+  return '';
+}
+// PIN code for a district + local body (used when the person picks their panchayat without GPS)
+app.get('/api/geo/pincode', async (req,res)=>{
+  const district=KERALA_DISTRICTS.find(d=>d===req.query.district); const lb=localBody(req.query.local_body_id);
+  if(!district) return res.status(400).json({ error:'Unknown district' });
+  const pincode=await postPincode([req.query.locality, lb&&lb.name].filter(Boolean), district);
+  res.json({ pincode });
 });
 app.post('/api/partner/register', (req, res) => {
   const b = req.body || {}; const s = (v, n=200) => String(v ?? '').trim().slice(0, n);
@@ -197,7 +226,9 @@ app.post('/api/partner/register', (req, res) => {
       if (b.shop_subcategory===OTHER) { subcategory=s(b.subcategory_other,60); if(!subcategory) return E('Please type your shop sub-category.',1,'subcategory_other'); details.subcategory_other=subcategory; }
       else subcategory=sc.subs.includes(b.shop_subcategory)?b.shop_subcategory:''; }
     if (!subcategory) return E('Please choose a shop sub-category.',1,'shop_subcategory');
-    cat=db.prepare('SELECT id,name,icon,color1,color2 FROM categories WHERE slug=?').get(home) || db.prepare("SELECT id,name,icon,color1,color2 FROM categories WHERE kind='business' ORDER BY sort").get();
+    const own=SHOP_CATEGORIES.find(c=>c.name===catLabel);
+    cat=(own && db.prepare('SELECT id,name,icon,color1,color2 FROM categories WHERE slug=?').get(own.slug))
+      || db.prepare('SELECT id,name,icon,color1,color2 FROM categories WHERE slug=?').get(home) || db.prepare("SELECT id,name,icon,color1,color2 FROM categories WHERE kind='business' ORDER BY sort").get();
     details.shop_category=catLabel;
   } else {
     if (b.service_category===OTHER) { catLabel=s(b.category_other,60); if(!catLabel) return E('Please type your service category.',1,'category_other'); details.category_other=catLabel;
@@ -303,7 +334,7 @@ app.get('/api/businesses', (req, res) => {
              FROM businesses b JOIN categories c ON c.id=b.category_id LEFT JOIN areas a ON a.id=b.area_id
              WHERE b.status='approved'`;
   const args = [];
-  if (category) { sql += ' AND c.slug=?'; args.push(category); }
+  if (category) { const cs=catSlugs(category); sql += ` AND c.slug IN (${cs.map(()=>'?').join(',')})`; args.push(...cs); }
   if (area) { sql += ' AND b.area_id=?'; args.push(area); }
   // newly approved self-registered shops are shown on the home rails for 30 days (they are never 'featured' otherwise)
   if (featured) { sql += " AND (b.featured=1 OR (b.source='self' AND COALESCE(b.reviewed_at,b.created_at) >= datetime('now','-30 days')))"; }
@@ -321,7 +352,7 @@ app.get('/api/products', (req, res) => {
              WHERE b.status='approved'`;
   const args = [];
   if (deal) sql += ' AND p.mrp IS NOT NULL AND p.mrp>p.price';
-  if (category) { sql += ' AND c.slug=?'; args.push(category); }
+  if (category) { const cs=catSlugs(category); sql += ` AND c.slug IN (${cs.map(()=>'?').join(',')})`; args.push(...cs); }
   sql += deal ? ' ORDER BY (p.mrp-p.price)*1.0/p.mrp DESC' : ' ORDER BY p.sort ASC, p.id ASC';
   if (limit) { sql += ' LIMIT ?'; args.push(Number(limit)); }
   res.json(db.prepare(sql).all(...args));
@@ -337,7 +368,10 @@ app.get('/api/products/:id', (req, res) => {
       WHERE c.slug=? AND p2.id<>? ORDER BY RANDOM() LIMIT 8`).all(p.category_slug, p.id);
   res.json(p);
 });
-/* ---------- Live Google Places (real nearby shops + photos), gated on GOOGLE_PLACES_API_KEY ---------- */
+/* ---------- Live Google Places (real nearby shops + photos) ----------
+   Uses GOOGLE_PLACES_API_KEY, or GOOGLE_MAPS_API_KEY, or the general GOOGLE_API_KEY (the Vercel
+   project only has GOOGLE_API_KEY, which is why the live shop data went missing after the move).
+   The key's Google Cloud project needs "Places API (New)" and "Geocoding API" enabled. */
 const PLACES_KW = {
   'food-grocery':'best restaurants and supermarkets',
   'shopping':'shopping stores and boutiques',
@@ -346,15 +380,19 @@ const PLACES_KW = {
   'workers':'handyman and technicians',
   'transport':'taxi and auto stand',
 };
+const googleKey = () => process.env.GOOGLE_PLACES_API_KEY || process.env.GOOGLE_MAPS_API_KEY || process.env.GOOGLE_API_KEY || '';
 const placesCache = new Map();  // key -> { t, data }
 const PLACES_TTL = 6 * 60 * 60 * 1000;
 app.get('/api/places', async (req, res) => {
-  const key = process.env.GOOGLE_PLACES_API_KEY;
+  const key = googleKey();
   if (!key) return res.json([]);                       // no key → client uses seeded data
   const { category = '', area_id, q } = req.query;
   const area = area_id ? db.prepare('SELECT * FROM areas WHERE id=?').get(Number(area_id)) : null;
   const areaName = area ? area.name : 'Kunnamangalam';
-  const textQuery = (q || PLACES_KW[category] || (category || 'local shops')) + ' near ' + areaName + ', Kozhikode, Kerala';
+  const district = (area && db.prepare('SELECT d.name FROM panchayaths p JOIN districts d ON d.id=p.district_id WHERE p.id=?').get(area.panchayath_id)?.name) || 'Kozhikode';
+  const shopCat = SHOP_CATEGORIES.find(c=>c.slug===category);
+  const kw = q || PLACES_KW[category] || (shopCat ? shopCat.subs.slice(0,3).join(' or ') : (category || 'local shops'));
+  const textQuery = kw + ' near ' + areaName + ', ' + district + ', Kerala';
   const ck = `${category}|${area_id}|${q||''}`;
   const hit = placesCache.get(ck);
   if (hit && Date.now() - hit.t < PLACES_TTL) return res.json(hit.data);
@@ -394,7 +432,7 @@ app.get('/api/places', async (req, res) => {
   } catch (e) { console.warn('places error', e.message); res.json([]); }
 });
 app.get('/api/place-photo', async (req, res) => {
-  const key = process.env.GOOGLE_PLACES_API_KEY; const ref = req.query.ref;
+  const key = googleKey(); const ref = req.query.ref;
   if (!key || !ref) return res.status(404).end();
   try {
     const w = Number(req.query.w) || 500;
@@ -1152,7 +1190,7 @@ app.get('/api/admin/areas', adminOnly, (_req, res) => {
   const rows = db.prepare(`SELECT a.id, a.name, a.lat, a.lng, p.name AS panchayath,
       (SELECT COUNT(*) FROM businesses b WHERE b.area_id=a.id) AS business_count
       FROM areas a LEFT JOIN panchayaths p ON p.id=a.panchayath_id ORDER BY p.name, a.name`).all();
-  res.json({ areas: rows, googleEnabled: !!process.env.GOOGLE_PLACES_API_KEY });
+  res.json({ areas: rows, googleEnabled: !!googleKey() });
 });
 
 const IMPORT_QUERIES = [
@@ -1169,7 +1207,7 @@ app.post('/api/admin/import-google', adminOnly, async (req, res) => {
   const areaId = Number(req.body?.area_id);
   const area = db.prepare('SELECT * FROM areas WHERE id=?').get(areaId);
   if (!area) return res.status(400).json({ error: 'Unknown area' });
-  if (!process.env.GOOGLE_PLACES_API_KEY)
+  if (!googleKey())
     return res.json({ ok: false, needsKey: true, message: 'Add a GOOGLE_PLACES_API_KEY environment variable to import live shops from Google.' });
 
   const insert = db.prepare(`INSERT INTO businesses
@@ -1184,7 +1222,7 @@ app.post('/api/admin/import-google', adminOnly, async (req, res) => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-Goog-Api-Key': process.env.GOOGLE_PLACES_API_KEY,
+          'X-Goog-Api-Key': googleKey(),
           'X-Goog-FieldMask': 'places.displayName,places.formattedAddress,places.rating,places.userRatingCount,places.internationalPhoneNumber,places.primaryTypeDisplayName',
         },
         body: JSON.stringify({ textQuery: `${spec.q} in ${area.name}, Kozhikode, Kerala`, maxResultCount: 6, regionCode: 'IN' }),
