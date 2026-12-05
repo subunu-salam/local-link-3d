@@ -1125,7 +1125,7 @@ app.post('/api/admin/:entity', adminOnly, requireEntity, (req,res)=>{
   const entity=req.params.entity;
   const data = applyDefaults(entity, pick(req.body||{}, WRITABLE[entity]), true);
   const cols = Object.keys(data); if(!cols.length) return res.status(400).json({error:'No fields'});
-  const info = db.prepare(`INSERT INTO ${entity} (${cols.join(',')}) VALUES (${cols.map(c=>'@'+c).join(',')})`).run(data);
+  const info = db.prepare(`INSERT INTO ${entity} (${cols.join(',')}) VALUES (${cols.map(()=>'?').join(',')})`).run(...cols.map(c=>data[c])); // positional: named params don't bind on Turso
   res.json({ ok:true, id: info.lastInsertRowid });
 });
 app.patch('/api/admin/:entity/:id', adminOnly, requireEntity, (req,res)=>{

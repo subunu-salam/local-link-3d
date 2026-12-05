@@ -630,58 +630,74 @@ export function ensureShopCategories() {
   try {
     const ins = db.prepare("INSERT OR IGNORE INTO categories(slug,name,name_ml,icon,color1,color2,kind,sort) VALUES (?,?,?,?,?,?,'business',?)");
     SHOP_CAT_ROWS.forEach((r, i) => ins.run(r[0], r[1], r[2], r[3], r[4], r[5], 20 + i));
-    if (db.prepare("SELECT value FROM settings WHERE key='shop_categories_reclassified_v1'").get()) return;
+    if (db.prepare("SELECT value FROM settings WHERE key='shop_categories_reclassified_v2'").get()) return;
     const id = (slug) => db.prepare('SELECT id FROM categories WHERE slug=?').get(slug)?.id;
     const up = db.prepare("UPDATE businesses SET category_id=? WHERE subcategory=? AND category_id IN (SELECT id FROM categories WHERE slug IN ('food-grocery','shopping','healthcare'))");
     let n = 0; for (const [sub, slug] of Object.entries(RECLASSIFY)) { const cid = id(slug); if (cid) n += Number(up.run(cid, sub).changes || 0); }
-    db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)').run('shop_categories_reclassified_v1', new Date().toISOString() + ' · ' + n + ' shops');
+    db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)').run('shop_categories_reclassified_v2', new Date().toISOString() + ' · ' + n + ' shops');
   } catch (e) { console.warn('⚠️  Shop categories skipped:', e.message); }
 }
 
 /* ---------------------------------------------------------------------------
-   Restore the original shop catalogue (Dec 2026)
-   Some live databases lost the 29 original Kozhikode shops (with their products,
-   services, offers and reviews) while keeping everything else. This puts back only
-   the shops that are missing — matched by id AND slug — plus their own products,
-   services, offers and reviews. It never overwrites or deletes anything, never adds
-   demo logins, and runs once per database (settings key below).
+   Restore the original catalogue (Dec 2026, v2)
+   Earlier seeds over Turso stored the 29 original shops — and their services,
+   offers, workers, rides and local info — as EMPTY rows (values bound as one
+   array / named object, which Turso's remote protocol does not bind). Products
+   and reviews were stored fine but pointed at those empty shops.
+   This, once per database:
+     1. removes the empty rows (name/title IS NULL) and the products/reviews of empty shops,
+     2. re-inserts the original shops (where id AND slug are free) with their products,
+        services, offers and reviews,
+     3. refills workers, rides, local info, news, events and ads only if those lists are empty.
+   It never touches self-registered shops, users, orders or chats, and adds no demo logins.
    --------------------------------------------------------------------------- */
-const RESTORE_KEY = 'seed_shops_restored_v1';
+const RESTORE_KEY = 'seed_catalogue_restored_v2';
 export function restoreSeedShops({ force = false } = {}) {
   try {
     if (!force && db.prepare('SELECT value FROM settings WHERE key=?').get(RESTORE_KEY)) return 0;
+    const q = (sql, ...a) => { try { return db.prepare(sql).run(...a).changes || 0; } catch (e) { return 0; } };
+    const broken = db.prepare('SELECT id FROM businesses WHERE name IS NULL OR name=\'\'').all().map(r => r.id);
+    let cleaned = 0;
+    for (const id of broken) for (const t of ['products', 'reviews', 'services', 'offers']) cleaned += q(`DELETE FROM ${t} WHERE business_id=?`, id);
+    cleaned += q("DELETE FROM businesses WHERE name IS NULL OR name=''");
+    for (const [t, col] of [['services', 'name'], ['offers', 'title'], ['workers', 'name'], ['drivers', 'name'], ['local_info', 'name'], ['news', 'title'], ['events', 'title']])
+      cleaned += q(`DELETE FROM ${t} WHERE ${col} IS NULL OR ${col}=''`);
     const n = seed({ restore: true }) || 0;
-    db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)').run(RESTORE_KEY, new Date().toISOString() + ' · ' + n + ' shops');
-    if (n) console.log(`♻️  Restored ${n} original shop(s) and their catalogue.`);
+    db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)').run(RESTORE_KEY, new Date().toISOString() + ` · ${n} shops restored · ${broken.length} empty shops / ${cleaned} empty rows removed`);
+    if (n || cleaned) console.log(`♻️  Restored ${n} original shop(s); removed ${cleaned} empty row(s).`);
     return n;
-  } catch (e) { console.warn('⚠️  Shop restore skipped:', e.message); return 0; }
+  } catch (e) { console.warn('⚠️  Catalogue restore skipped:', e.message); return 0; }
 }
 function restoreGuard(body) {
   const realPrepare = db.prepare.bind(db), realExec = db.exec.bind(db);
   const restored = new Set();
   const SAFE = new Set(['districts', 'panchayaths', 'areas', 'categories', 'subscription_plans']); // reference rows: add if missing
   const CHILD = new Set(['products', 'services', 'offers', 'reviews']);                              // follow their shop
+  const FILL = new Set(['workers', 'drivers', 'local_info', 'news', 'events', 'advertisements'].filter(t => {  // only if empty
+    try { return realPrepare(`SELECT COUNT(*) c FROM ${t}`).get().c === 0; } catch (e) { return false; } }));
   const noop = { run: () => ({ changes: 0, lastInsertRowid: 0 }), get: () => undefined, all: () => [] };
   db.prepare = (sql) => {
     const t = (/^\s*INSERT\s+(?:OR\s+\w+\s+)?INTO\s+(\w+)/i.exec(sql) || [])[1];
-    if (t === 'businesses') {
+    if (t === 'businesses') { // positional: (id, owner, name, slug, …)
       const st = realPrepare(sql);
-      return { run: (row) => {
-        if (realPrepare('SELECT id FROM businesses WHERE id=? OR slug=?').get(row.id, row.slug)) return { changes: 0 };
-        restored.add(Number(row.id)); return st.run(row);
+      return { run: (...a) => {
+        const id = Number(a[0]), slug = a[3];
+        if (realPrepare('SELECT id FROM businesses WHERE id=? OR slug=?').get(id, slug)) return { changes: 0 };
+        restored.add(id); return st.run(...a);
       } };
     }
     if (t && SAFE.has(t)) return realPrepare(sql.replace(/^\s*INSERT\s+INTO/i, 'INSERT OR IGNORE INTO'));
     if (t && CHILD.has(t)) {
       const st = realPrepare(sql);
-      return { run: (...a) => { const first = Array.isArray(a[0]) ? a[0][0] : a[0]; return restored.has(Number(first)) ? st.run(...a) : { changes: 0 }; } };
+      return { run: (...a) => restored.has(Number(a[0])) ? st.run(...a) : { changes: 0 } };
     }
+    if (t && FILL.has(t)) return realPrepare(sql);
     if (/^\s*UPDATE\s+businesses\s+SET/i.test(sql) && /WHERE id=\?\s*$/i.test(sql)) {
       const st = realPrepare(sql);
       return { run: (...a) => restored.has(Number(a[a.length - 1])) ? st.run(...a) : { changes: 0 } };
     }
     if (/^\s*SELECT/i.test(sql)) return realPrepare(sql);
-    return noop; // users (no demo logins), orders, chats, news, settings… are left alone
+    return noop; // users (no demo logins), orders, chats, notifications, leads, settings… are left alone
   };
   db.exec = () => {}; // bulk plan updates only applied in a fresh seed
   try {
