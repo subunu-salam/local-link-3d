@@ -200,7 +200,7 @@ export function seed({ force = false, restore = false } = {}) {
   schema();
   migrate();
   const count = db.prepare('SELECT COUNT(*) c FROM categories').get().c;
-  if (count > 0 && !force && !restore) { ensureTrialPlan(); restoreSeedShops(); return; }
+  if (count > 0 && !force && !restore) { ensureTrialPlan(); restoreSeedShops(); ensureShopCategories(); return; }
   if (force) {
     for (const t of ['users','districts','panchayaths','areas','categories','businesses','products','services','workers','drivers','offers','news','events','local_info','reviews','orders','enquiries','subscription_plans','notifications','saved_items','advertisements','settings','chat_messages','leads','lead_claims'])
       db.exec(`DELETE FROM ${t}`);
@@ -578,7 +578,56 @@ export function seed({ force = false, restore = false } = {}) {
   if (restore) { return restoreGuard(seedBody); }
   tx();
   ensureTrialPlan();
+  ensureShopCategories();
   console.log('✅ Seeded Local Link database:', DB_FILE);
+}
+
+/* ---------------------------------------------------------------------------
+   Shop categories (Dec 2026): 16 categories added to the existing customer list.
+   Each rolls up into a broader browse category (Food & Grocery, Shopping,
+   Healthcare), so the existing home tabs keep showing every shop.
+   --------------------------------------------------------------------------- */
+export const SHOP_SLUGS = {
+  'Grocery & Supermarket':'grocery-supermarket', 'Fashion & Clothing':'fashion-clothing', 'Jewellery & Accessories':'jewellery-accessories',
+  'Electronics & Mobiles':'electronics-mobiles', 'Home & Furniture':'home-furniture', 'Medical & Healthcare Products':'medical-healthcare',
+  'Footwear & Leather':'footwear-leather', 'Cosmetics & Beauty Products':'cosmetics-beauty', 'Building Materials & Hardware':'building-hardware',
+  'Automobile & Spare Parts':'automobile-spares', 'Books, Stationery & Gifts':'books-stationery', 'Food & Bakery Products':'food-bakery',
+  'Agriculture & Garden Products':'agriculture-garden', 'Pet Supplies':'pet-supplies', 'Gifts & Speciality Stores':'gifts-speciality',
+  'Wholesale & Distribution':'wholesale-distribution',
+};
+const SHOP_CAT_ROWS = [ // slug, name, Malayalam, icon, colours
+  ['grocery-supermarket','Grocery & Supermarket','പലചരക്ക് & സൂപ്പർമാർക്കറ്റ്','🛒','#12A594','#0C7A6E'],
+  ['fashion-clothing','Fashion & Clothing','ഫാഷൻ & വസ്ത്രങ്ങൾ','👗','#D9876A','#B4623F'],
+  ['jewellery-accessories','Jewellery & Accessories','ആഭരണങ്ങൾ & ആക്സസറികൾ','💍','#C99742','#A2761F'],
+  ['electronics-mobiles','Electronics & Mobiles','ഇലക്ട്രോണിക്സ് & മൊബൈൽ','📱','#4E93C9','#2F6E9E'],
+  ['home-furniture','Home & Furniture','വീട് & ഫർണിച്ചർ','🛋️','#8A7BC0','#63549C'],
+  ['medical-healthcare','Medical & Healthcare Products','മെഡിക്കൽ & ആരോഗ്യ ഉൽപ്പന്നങ്ങൾ','💊','#C56A86','#9C4A66'],
+  ['footwear-leather','Footwear & Leather','ചെരുപ്പുകൾ & തുകൽ ഉൽപ്പന്നങ്ങൾ','👞','#A0705A','#7A4F3B'],
+  ['cosmetics-beauty','Cosmetics & Beauty Products','സൗന്ദര്യവർദ്ധക ഉൽപ്പന്നങ്ങൾ','💄','#D46A8C','#A8466A'],
+  ['building-hardware','Building Materials & Hardware','നിർമ്മാണ സാമഗ്രികൾ & ഹാർഡ്‌വെയർ','🧱','#6E7C90','#4A5768'],
+  ['automobile-spares','Automobile & Spare Parts','ഓട്ടോമൊബൈൽ & സ്പെയർ പാർട്സ്','🛞','#4A6A8C','#2E4A68'],
+  ['books-stationery','Books, Stationery & Gifts','പുസ്തകങ്ങൾ & സ്റ്റേഷനറി','📚','#6B70C4','#4A4F9E'],
+  ['food-bakery','Food & Bakery Products','ഭക്ഷണം & ബേക്കറി','🧁','#E08A4A','#B8642A'],
+  ['agriculture-garden','Agriculture & Garden Products','കൃഷി & പൂന്തോട്ടം','🌱','#5FA34A','#3E7A2E'],
+  ['pet-supplies','Pet Supplies','വളർത്തുമൃഗ സാധനങ്ങൾ','🐾','#B08A5A','#8A673B'],
+  ['gifts-speciality','Gifts & Speciality Stores','സമ്മാനങ്ങൾ & പ്രത്യേക കടകൾ','🎁','#CE6C6C','#A6474F'],
+  ['wholesale-distribution','Wholesale & Distribution','മൊത്തവ്യാപാരം & വിതരണം','📦','#4FA58F','#2E7A68'],
+];
+// Existing shops whose sub-category clearly belongs to one of the new categories are moved into it
+// once (they still show under their old browse category through the roll-up).
+const RECLASSIFY = { 'Grocery':'grocery-supermarket', 'Fruits & Vegetables':'grocery-supermarket', 'Bakery':'food-bakery',
+  'Meat & Seafood':'food-bakery', 'Pharmacy':'medical-healthcare', 'Clothing':'fashion-clothing', 'Electronics':'electronics-mobiles',
+  'Hardware':'building-hardware', 'Jewellery':'jewellery-accessories' };
+export function ensureShopCategories() {
+  try {
+    const ins = db.prepare("INSERT OR IGNORE INTO categories(slug,name,name_ml,icon,color1,color2,kind,sort) VALUES (?,?,?,?,?,?,'business',?)");
+    SHOP_CAT_ROWS.forEach((r, i) => ins.run(r[0], r[1], r[2], r[3], r[4], r[5], 20 + i));
+    if (db.prepare("SELECT value FROM settings WHERE key='shop_categories_reclassified_v1'").get()) return;
+    const id = (slug) => db.prepare('SELECT id FROM categories WHERE slug=?').get(slug)?.id;
+    const up = db.prepare("UPDATE businesses SET category_id=? WHERE subcategory=? AND category_id IN (SELECT id FROM categories WHERE slug IN ('food-grocery','shopping','healthcare'))");
+    let n = 0; for (const [sub, slug] of Object.entries(RECLASSIFY)) { const cid = id(slug); if (cid) n += Number(up.run(cid, sub).changes || 0); }
+    db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)').run('shop_categories_reclassified_v1', new Date().toISOString() + ' · ' + n + ' shops');
+  } catch (e) { console.warn('⚠️  Shop categories skipped:', e.message); }
 }
 
 /* ---------------------------------------------------------------------------
