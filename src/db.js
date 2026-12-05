@@ -199,6 +199,14 @@ function migrate() {
 export function seed({ force = false, restore = false } = {}) {
   schema();
   migrate();
+  // Self-repair: an earlier seed over Turso stored demo rows without their values (bound as a single array).
+  // If those broken rows exist and no real partner data has been added yet, re-seed cleanly once.
+  if (!force) { try {
+    const broken = db.prepare('SELECT COUNT(*) c FROM businesses WHERE name IS NULL').get().c;
+    // real = anything people created (self-registered shops, or accounts beyond the 4 demo users)
+    const real = db.prepare("SELECT COUNT(*) c FROM businesses WHERE source='self'").get().c + db.prepare('SELECT COUNT(*) c FROM users WHERE id > 4').get().c;
+    if (broken > 0 && real === 0) { console.warn('⚠️  Repairing broken demo data ('+broken+' empty businesses)'); force = true; }
+  } catch (e) {} }
   const count = db.prepare('SELECT COUNT(*) c FROM categories').get().c;
   if (count > 0 && !force && !restore) { ensureTrialPlan(); restoreSeedShops(); ensureShopCategories(); return; }
   if (force) {
@@ -259,7 +267,7 @@ export function seed({ force = false, restore = false } = {}) {
     // Businesses  (open_min/close_min in minutes from midnight)
     const B = db.prepare(`INSERT INTO businesses
       (id,owner_id,name,slug,category_id,subcategory,area_id,description,phone,whatsapp,address,rating,review_count,price_level,emoji,color1,color2,open_min,close_min,plan_id,featured)
-      VALUES (@id,@owner,@name,@slug,@cat,@sub,@area,@desc,@phone,@wa,@addr,@rating,@rc,@pl,@emoji,@c1,@c2,@om,@cm,@plan,@feat)`);
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`); // positional: named @params do not bind over Turso's remote protocol
     const biz = [
       {id:1,owner:2,name:'Paragon Restaurant',slug:'paragon-restaurant',cat:1,sub:'Restaurant',area:4,desc:'Legendary Malabar cuisine since 1939 — famed for its biriyani, seafood and Kozhikode specials.',phone:'+914952761020',wa:'+919000010001',addr:'Kannur Road, Mananchira, Kozhikode',rating:4.7,rc:2140,pl:3,emoji:'🍛',c1:'#0EA5A4',c2:'#0B5A55',om:660,cm:1410,plan:3,feat:1},
       {id:2,owner:2,name:"Zain's Hotel",slug:'zains-hotel',cat:1,sub:'Restaurant',area:1,desc:'Home-style Malabar meals, fresh biriyani and famous pathiri near Kunnamangalam.',phone:'+914952760111',wa:'+919000010002',addr:'NIT Road, Kunnamangalam',rating:4.5,rc:860,pl:2,emoji:'🍗',c1:'#F59E0B',c2:'#D97706',om:600,cm:1350,plan:2,feat:1},
@@ -294,7 +302,7 @@ export function seed({ force = false, restore = false } = {}) {
       {id:28,owner:4,name:'Engapuzha Hardware & Paints',slug:'engapuzha-hardware',cat:2,sub:'Hardware',area:16,desc:'Hardware, tools, paints and building materials at Engapuzha.',phone:'+914952763104',wa:'+919000010028',addr:'Engapuzha, Kunnamangalam',rating:4.3,rc:52,pl:2,emoji:'🔩',c1:'#64748B',c2:'#334155',om:510,cm:1170,plan:1,feat:0},
       {id:29,owner:4,name:'Green Leaf Bakery Engapuzha',slug:'greenleaf-bakery-engapuzha',cat:1,sub:'Bakery',area:16,desc:'Fresh cakes, snacks and tea-time bakes in Engapuzha.',phone:'+914952763105',wa:'+919000010029',addr:'Engapuzha, Kunnamangalam',rating:4.4,rc:78,pl:1,emoji:'🧁',c1:'#EC4899',c2:'#9D174D',om:360,cm:1290,plan:1,feat:0},
     ];
-    biz.forEach(b => B.run(b));
+    biz.forEach(b => B.run(b.id,b.owner,b.name,b.slug,b.cat,b.sub,b.area,b.desc,b.phone,b.wa,b.addr,b.rating,b.rc,b.pl,b.emoji,b.c1,b.c2,b.om,b.cm,b.plan,b.feat));
 
     // Demo payment methods + UPI per business (partners can edit these in their portal)
     const setPay = db.prepare('UPDATE businesses SET payment_methods=?, upi_id=? WHERE id=?');
@@ -437,7 +445,7 @@ export function seed({ force = false, restore = false } = {}) {
       [13,3,'Haircut & Styling','Ladies haircut and blow-dry',350,'fixed','💇',4.6,1],
       [14,3,'Car Full Service','Oil change, wash and 30-point check',1800,'starting_from','🔧',4.4,1],
     ];
-    svcs.forEach(s => S.run(s));
+    svcs.forEach(s => S.run(...s));
 
     // Workers
     const W = db.prepare('INSERT INTO workers(name,category_id,area_id,skills,experience_years,rate,phone,whatsapp,rating,review_count,available,emoji,color1,color2) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
@@ -449,7 +457,7 @@ export function seed({ force = false, restore = false } = {}) {
       ['Anil Das',4,1,'Plumbing, Pipe fitting, Tank cleaning',12,'₹800/visit','+919000020005','+919000020005',4.6,48,0,'🔧','#0EA5A4','#0B5A55'],
       ['Joby Thomas',4,2,'General labour, Loading, Shifting',7,'₹700/day','+919000020006','+919000020006',4.3,19,1,'💪','#64748B','#334155'],
     ];
-    workers.forEach(w => W.run(w));
+    workers.forEach(w => W.run(...w));
 
     // Drivers
     const D = db.prepare('INSERT INTO drivers(name,service_type,vehicle_model,vehicle_number,area_id,fare_note,phone,whatsapp,rating,available,emoji) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
@@ -460,7 +468,7 @@ export function seed({ force = false, restore = false } = {}) {
       ['Quick Local Courier','delivery','Delivery Bike','KL-11-Z-7712',1,'₹40 within 5km','+919000030004','+919000030004',4.6,1,'📦'],
       ['Basheer Auto','auto','Piaggio Auto','KL-11-AC-1180',2,'₹30 base • ₹15/km','+919000030005','+919000030005',4.5,0,'🛺'],
     ];
-    drivers.forEach(d => D.run(d));
+    drivers.forEach(d => D.run(...d));
 
     // Offers
     const O = db.prepare('INSERT INTO offers(business_id,title,description,discount_label,code,color1,color2,start_date,end_date) VALUES (?,?,?,?,?,?,?,date(\'now\'),date(\'now\',\'+14 days\'))');
@@ -471,7 +479,7 @@ export function seed({ force = false, restore = false } = {}) {
       [9,'Gadget Days','Up to 40% off on earbuds & accessories','40% OFF','GADGET40','#6B70C4','#4A4F9E'],
       [8,'Onam Fashion Sale','Buy 2 get 1 free on kurtas','B2G1','ONAM','#D9876A','#B0603E'],
     ];
-    offers.forEach(o => O.run(o));
+    offers.forEach(o => O.run(...o));
 
     // News
     const N = db.prepare('INSERT INTO news(title,summary,body,category,emoji,color1,color2,area_id,published_at) VALUES (?,?,?,?,?,?,?,?,?)');
@@ -506,7 +514,7 @@ export function seed({ force = false, restore = false } = {}) {
       ['Education','Govt Higher Secondary School','Public higher-secondary school','+914952760300','Kunnamangalam',1,0,'Mon–Sat 9AM–4PM','🏫'],
       ['Education','NIT Calicut','National Institute of Technology','+914952286100','Kunnamangalam',1,0,'Campus','🎓'],
     ];
-    info.forEach(i => L.run(i));
+    info.forEach(i => L.run(...i));
 
     // Subscription plans
     const SP = db.prepare('INSERT INTO subscription_plans(id,name,price,period,tagline,features,sort,popular) VALUES (?,?,?,?,?,?,?,?)');
@@ -622,58 +630,74 @@ export function ensureShopCategories() {
   try {
     const ins = db.prepare("INSERT OR IGNORE INTO categories(slug,name,name_ml,icon,color1,color2,kind,sort) VALUES (?,?,?,?,?,?,'business',?)");
     SHOP_CAT_ROWS.forEach((r, i) => ins.run(r[0], r[1], r[2], r[3], r[4], r[5], 20 + i));
-    if (db.prepare("SELECT value FROM settings WHERE key='shop_categories_reclassified_v1'").get()) return;
+    if (db.prepare("SELECT value FROM settings WHERE key='shop_categories_reclassified_v2'").get()) return;
     const id = (slug) => db.prepare('SELECT id FROM categories WHERE slug=?').get(slug)?.id;
     const up = db.prepare("UPDATE businesses SET category_id=? WHERE subcategory=? AND category_id IN (SELECT id FROM categories WHERE slug IN ('food-grocery','shopping','healthcare'))");
     let n = 0; for (const [sub, slug] of Object.entries(RECLASSIFY)) { const cid = id(slug); if (cid) n += Number(up.run(cid, sub).changes || 0); }
-    db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)').run('shop_categories_reclassified_v1', new Date().toISOString() + ' · ' + n + ' shops');
+    db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)').run('shop_categories_reclassified_v2', new Date().toISOString() + ' · ' + n + ' shops');
   } catch (e) { console.warn('⚠️  Shop categories skipped:', e.message); }
 }
 
 /* ---------------------------------------------------------------------------
-   Restore the original shop catalogue (Dec 2026)
-   Some live databases lost the 29 original Kozhikode shops (with their products,
-   services, offers and reviews) while keeping everything else. This puts back only
-   the shops that are missing — matched by id AND slug — plus their own products,
-   services, offers and reviews. It never overwrites or deletes anything, never adds
-   demo logins, and runs once per database (settings key below).
+   Restore the original catalogue (Dec 2026, v2)
+   Earlier seeds over Turso stored the 29 original shops — and their services,
+   offers, workers, rides and local info — as EMPTY rows (values bound as one
+   array / named object, which Turso's remote protocol does not bind). Products
+   and reviews were stored fine but pointed at those empty shops.
+   This, once per database:
+     1. removes the empty rows (name/title IS NULL) and the products/reviews of empty shops,
+     2. re-inserts the original shops (where id AND slug are free) with their products,
+        services, offers and reviews,
+     3. refills workers, rides, local info, news, events and ads only if those lists are empty.
+   It never touches self-registered shops, users, orders or chats, and adds no demo logins.
    --------------------------------------------------------------------------- */
-const RESTORE_KEY = 'seed_shops_restored_v1';
+const RESTORE_KEY = 'seed_catalogue_restored_v2';
 export function restoreSeedShops({ force = false } = {}) {
   try {
     if (!force && db.prepare('SELECT value FROM settings WHERE key=?').get(RESTORE_KEY)) return 0;
+    const q = (sql, ...a) => { try { return db.prepare(sql).run(...a).changes || 0; } catch (e) { return 0; } };
+    const broken = db.prepare('SELECT id FROM businesses WHERE name IS NULL OR name=\'\'').all().map(r => r.id);
+    let cleaned = 0;
+    for (const id of broken) for (const t of ['products', 'reviews', 'services', 'offers']) cleaned += q(`DELETE FROM ${t} WHERE business_id=?`, id);
+    cleaned += q("DELETE FROM businesses WHERE name IS NULL OR name=''");
+    for (const [t, col] of [['services', 'name'], ['offers', 'title'], ['workers', 'name'], ['drivers', 'name'], ['local_info', 'name'], ['news', 'title'], ['events', 'title']])
+      cleaned += q(`DELETE FROM ${t} WHERE ${col} IS NULL OR ${col}=''`);
     const n = seed({ restore: true }) || 0;
-    db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)').run(RESTORE_KEY, new Date().toISOString() + ' · ' + n + ' shops');
-    if (n) console.log(`♻️  Restored ${n} original shop(s) and their catalogue.`);
+    db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES (?,?)').run(RESTORE_KEY, new Date().toISOString() + ` · ${n} shops restored · ${broken.length} empty shops / ${cleaned} empty rows removed`);
+    if (n || cleaned) console.log(`♻️  Restored ${n} original shop(s); removed ${cleaned} empty row(s).`);
     return n;
-  } catch (e) { console.warn('⚠️  Shop restore skipped:', e.message); return 0; }
+  } catch (e) { console.warn('⚠️  Catalogue restore skipped:', e.message); return 0; }
 }
 function restoreGuard(body) {
   const realPrepare = db.prepare.bind(db), realExec = db.exec.bind(db);
   const restored = new Set();
   const SAFE = new Set(['districts', 'panchayaths', 'areas', 'categories', 'subscription_plans']); // reference rows: add if missing
   const CHILD = new Set(['products', 'services', 'offers', 'reviews']);                              // follow their shop
+  const FILL = new Set(['workers', 'drivers', 'local_info', 'news', 'events', 'advertisements'].filter(t => {  // only if empty
+    try { return realPrepare(`SELECT COUNT(*) c FROM ${t}`).get().c === 0; } catch (e) { return false; } }));
   const noop = { run: () => ({ changes: 0, lastInsertRowid: 0 }), get: () => undefined, all: () => [] };
   db.prepare = (sql) => {
     const t = (/^\s*INSERT\s+(?:OR\s+\w+\s+)?INTO\s+(\w+)/i.exec(sql) || [])[1];
-    if (t === 'businesses') {
+    if (t === 'businesses') { // positional: (id, owner, name, slug, …)
       const st = realPrepare(sql);
-      return { run: (row) => {
-        if (realPrepare('SELECT id FROM businesses WHERE id=? OR slug=?').get(row.id, row.slug)) return { changes: 0 };
-        restored.add(Number(row.id)); return st.run(row);
+      return { run: (...a) => {
+        const id = Number(a[0]), slug = a[3];
+        if (realPrepare('SELECT id FROM businesses WHERE id=? OR slug=?').get(id, slug)) return { changes: 0 };
+        restored.add(id); return st.run(...a);
       } };
     }
     if (t && SAFE.has(t)) return realPrepare(sql.replace(/^\s*INSERT\s+INTO/i, 'INSERT OR IGNORE INTO'));
     if (t && CHILD.has(t)) {
       const st = realPrepare(sql);
-      return { run: (...a) => { const first = Array.isArray(a[0]) ? a[0][0] : a[0]; return restored.has(Number(first)) ? st.run(...a) : { changes: 0 }; } };
+      return { run: (...a) => restored.has(Number(a[0])) ? st.run(...a) : { changes: 0 } };
     }
+    if (t && FILL.has(t)) return realPrepare(sql);
     if (/^\s*UPDATE\s+businesses\s+SET/i.test(sql) && /WHERE id=\?\s*$/i.test(sql)) {
       const st = realPrepare(sql);
       return { run: (...a) => restored.has(Number(a[a.length - 1])) ? st.run(...a) : { changes: 0 } };
     }
     if (/^\s*SELECT/i.test(sql)) return realPrepare(sql);
-    return noop; // users (no demo logins), orders, chats, news, settings… are left alone
+    return noop; // users (no demo logins), orders, chats, notifications, leads, settings… are left alone
   };
   db.exec = () => {}; // bulk plan updates only applied in a fresh seed
   try {

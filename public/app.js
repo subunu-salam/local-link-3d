@@ -189,9 +189,17 @@ async function api(pathname, opts={}) {
   if(tmo) clearTimeout(tmo);
   const data = await res.json().catch(()=>({}));
   if(res.ok && isGet && /^\/(bootstrap|offers|businesses|products|services|news|events|places|categories)/.test(pathname)){ try{ localStorage.setItem(ck, JSON.stringify(data)); }catch(e){} }
+  // a saved login that the server no longer recognises (expired, or the account was removed):
+  // sign out cleanly and show the sign-in screen instead of a "Login required" error page
+  if (res.status===401 && token && !/^\/auth\//.test(pathname)) {
+    token=null; me=null; try{ localStorage.removeItem('ll_token'); localStorage.removeItem('ll_user'); }catch(e){}
+    if(!api._relog){ api._relog=1; try{ sessionStorage.setItem('ll_relog','1'); }catch(e){} setTimeout(()=>location.reload(),0); }
+  }
   if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed'), { status: res.status, data });
   return data;
 }
+
+setTimeout(()=>{ try{ if(sessionStorage.getItem('ll_relog')){ sessionStorage.removeItem('ll_relog'); toast('Your session ended — please sign in again'); } }catch(e){} },900);
 
 /* ---------------- i18n ---------------- */
 const DICT = {

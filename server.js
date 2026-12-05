@@ -26,11 +26,19 @@ app.get('/api/health', (_req, res) => res.json({ ok: true, persistent: PERSISTEN
   storage: PERSISTENT ? 'turso' : (process.env.VERCEL ? 'temporary (/tmp on each serverless instance — data is lost)' : 'local file'),
   host: process.env.VERCEL ? 'vercel' : (process.env.RENDER ? 'render' : 'local'),
   businesses: db.prepare('SELECT COUNT(*) c FROM businesses').get().c,
-  self_registered: db.prepare("SELECT COUNT(*) c FROM businesses WHERE source='self'").get().c }));
+  self_registered: db.prepare("SELECT COUNT(*) c FROM businesses WHERE source='self'").get().c,
+  ...(_req.query.diag ? (()=>{ const q=(sql)=>{ try{ return db.prepare(sql).all(); }catch(e){ return 'ERR '+e.message; } };
+    return { by_status:q("SELECT status, COUNT(*) c FROM businesses GROUP BY status"),
+      joined:q("SELECT COUNT(*) c FROM businesses b JOIN categories c ON c.id=b.category_id"),
+      categories:q("SELECT id, slug FROM categories ORDER BY id"), biz_cats:q("SELECT category_id, COUNT(*) c FROM businesses GROUP BY category_id"),
+      featured:q("SELECT featured, COUNT(*) c FROM businesses GROUP BY featured"), cols:q("SELECT name, dflt_value FROM pragma_table_info('businesses') WHERE name IN ('status','source','featured')") }; })() : {}) }));
 app.use(attachUser);
 
-// Ensure DB has data (self-seeds on first boot / after an ephemeral reset)
-seed();
+// Ensure DB has data (self-seeds on first boot / after an ephemeral reset).
+// On Vercel several instances can boot at once against the same empty Turso DB; only one
+// seed wins — the others must not crash, they just pull the winner's data.
+try { seed(); }
+catch (e) { console.warn('⚠️  Seed skipped (another instance is seeding):', e.message); try { syncDb(); } catch (e2) {} }
 
 /* ---------------- helpers ---------------- */
 const IST_OFFSET = 5.5 * 60; // minutes
@@ -1117,14 +1125,14 @@ app.post('/api/admin/:entity', adminOnly, requireEntity, (req,res)=>{
   const entity=req.params.entity;
   const data = applyDefaults(entity, pick(req.body||{}, WRITABLE[entity]), true);
   const cols = Object.keys(data); if(!cols.length) return res.status(400).json({error:'No fields'});
-  const info = db.prepare(`INSERT INTO ${entity} (${cols.join(',')}) VALUES (${cols.map(c=>'@'+c).join(',')})`).run(data);
+  const info = db.prepare(`INSERT INTO ${entity} (${cols.join(',')}) VALUES (${cols.map(()=>'?').join(',')})`).run(...cols.map(c=>data[c])); // positional: named params don't bind on Turso
   res.json({ ok:true, id: info.lastInsertRowid });
 });
 app.patch('/api/admin/:entity/:id', adminOnly, requireEntity, (req,res)=>{
   const entity=req.params.entity;
   const data = applyDefaults(entity, pick(req.body||{}, WRITABLE[entity]), false);
   const cols = Object.keys(data); if(!cols.length) return res.status(400).json({error:'No fields'});
-  db.prepare(`UPDATE ${entity} SET ${cols.map(c=>c+'=@'+c).join(',')} WHERE id=@__id`).run({...data, __id:Number(req.params.id)});
+  db.prepare(`UPDATE ${entity} SET ${cols.map(c=>c+'=?').join(',')} WHERE id=?`).run(...cols.map(c=>data[c]), Number(req.params.id));
   res.json({ ok:true });
 });
 app.delete('/api/admin/:entity/:id', adminOnly, requireEntity, (req,res)=>{
@@ -1212,7 +1220,7 @@ app.post('/api/admin/import-google', adminOnly, async (req, res) => {
 
   const insert = db.prepare(`INSERT INTO businesses
     (owner_id,name,slug,category_id,subcategory,area_id,description,phone,whatsapp,address,rating,review_count,price_level,emoji,color1,color2,open_min,close_min,verification_status,status,plan_id,featured)
-    VALUES (NULL,@name,@slug,@cat,@sub,@area,@desc,@phone,@wa,@addr,@rating,@rc,2,@emoji,@c1,@c2,540,1290,'verified','approved',1,0)`);
+    VALUES (NULL,?,?,?,?,?,?,?,?,?,?,?,2,?,?,?,540,1290,'verified','approved',1,0)`); // positional (named params don't bind on Turso)
   const exists = db.prepare('SELECT 1 FROM businesses WHERE lower(name)=lower(?) AND area_id=?');
   let imported = 0, skipped = 0, errors = 0;
 
@@ -1234,12 +1242,9 @@ app.post('/api/admin/import-google', adminOnly, async (req, res) => {
         if (!name) continue;
         if (exists.get(name, areaId)) { skipped++; continue; }
         const phone = (pl.internationalPhoneNumber || '').replace(/\s/g, '') || '';
-        insert.run({
-          name, slug: slugify(name), cat: spec.cat, sub: pl.primaryTypeDisplayName?.text || spec.sub, area: areaId,
-          desc: `${pl.primaryTypeDisplayName?.text || spec.sub} in ${area.name}. Imported from Google.`,
-          phone, wa: phone, addr: pl.formattedAddress || area.name,
-          rating: pl.rating || 4.2, rc: pl.userRatingCount || 0, emoji: spec.emoji, c1: spec.c1, c2: spec.c2,
-        });
+        insert.run(name, slugify(name), spec.cat, pl.primaryTypeDisplayName?.text || spec.sub, areaId,
+          `${pl.primaryTypeDisplayName?.text || spec.sub} in ${area.name}. Imported from Google.`,
+          phone, phone, pl.formattedAddress || area.name, pl.rating || 4.2, pl.userRatingCount || 0, spec.emoji, spec.c1, spec.c2);
         imported++;
       }
     } catch (e) { errors++; }
