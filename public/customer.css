@@ -1792,3 +1792,50 @@ body{top:0!important}.goog-text-highlight{background:none!important;box-shadow:n
 @keyframes pgPin{50%{translate:0 -4px}}
 @media (prefers-reduced-motion:reduce){.preg-hd-map g{animation:none}}
 @media (max-width:360px){.preg-hd-map{width:160px;top:70px}}
+
+/* ---- multi-select picker (sub-categories) ---- */
+.pk-list button.pk-m{display:grid;grid-template-columns:22px 1fr;column-gap:10px;align-items:center}
+.pk-list button.pk-m small{grid-column:2}
+.pk-cb{width:20px;height:20px;border-radius:6px;border:1.6px solid var(--border-strong,#bbb);display:grid;place-items:center;transition:.15s}
+.pk-m.on .pk-cb{background:var(--primary);border-color:var(--primary)}
+.pk-m.on .pk-cb:after{content:"";width:9px;height:5px;border:2px solid #fff;border-top:0;border-right:0;transform:translateY(-1px) rotate(-45deg)}
+.pk-ft{display:flex;gap:8px;justify-content:flex-end;padding-top:10px;margin-top:6px;border-top:1px solid var(--border,#eee)}
+.pk-ft .btn{min-width:96px}
+/* ---- PIN code field with detect button ---- */
+.preg-pin{position:relative}
+.preg-pin .preg-eye{white-space:nowrap}
+/* ---- photo actions ---- */
+.preg-photo-acts{display:flex;gap:14px;margin-top:6px}
+.preg-photo-acts a{font-size:12px}
+.preg-photo-e{color:var(--primary);font-weight:600}
+.preg-photo-acts .preg-photo-x{margin-top:0}
+/* ---- special days & holidays ---- */
+.shx{display:flex;flex-direction:column;gap:8px}
+.shx-row{border:1px solid var(--border,#e3e8e6);border-radius:12px;padding:9px;background:var(--surface,#fff);display:flex;flex-direction:column;gap:8px}
+.shx-top,.shx-bot{display:flex;gap:8px;align-items:center}
+.shx-top .input{flex:1;min-width:0}.shx-top .input:first-child{flex:0 0 46%}
+.shx-bot .input{flex:1;min-width:0}
+.shx-to{font-size:12px;color:var(--muted)}
+.shx-closed{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink);white-space:nowrap;margin-right:auto}
+.shx-del{border:0;background:color-mix(in srgb,var(--danger,#c33) 10%,transparent);color:var(--danger,#c33);width:32px;height:32px;border-radius:50%;flex:none;cursor:pointer}
+.shx-add{border:1.5px dashed color-mix(in srgb,var(--primary) 55%,transparent);background:color-mix(in srgb,var(--primary) 6%,transparent);color:var(--primary);font-weight:700;font-size:13px;border-radius:12px;padding:10px;cursor:pointer}
+.shx-empty{font-size:12.5px;color:var(--muted);margin:0}
+/* ---- photo crop / edit ---- */
+.pe-wrap{position:fixed;inset:0;z-index:10000;display:flex;align-items:flex-end;justify-content:center}
+.pe-bg{position:absolute;inset:0;background:rgba(5,12,10,.6);animation:pkf .18s ease both}
+.pe{position:relative;width:min(560px,100%);max-height:96vh;overflow:auto;background:var(--surface,#fff);border-radius:22px 22px 0 0;padding:12px 14px 16px;animation:pku .22s cubic-bezier(.2,.9,.3,1) both;color:var(--ink)}
+@media (min-width:700px){ .pe-wrap{align-items:center} .pe{border-radius:22px} }
+.pe-wrap.out .pe{transform:translateY(30px);opacity:0;transition:.16s}.pe-wrap.out .pe-bg{opacity:0;transition:.16s}
+.pe-hd{display:flex;align-items:center;gap:10px;margin-bottom:10px}.pe-hd b{flex:1;font-size:16px}
+.pe-x{border:0;background:color-mix(in srgb,var(--ink) 7%,transparent);width:34px;height:34px;border-radius:50%;cursor:pointer;color:var(--ink)}
+.pe-stage{position:relative;border-radius:14px;overflow:hidden;background:#0b1311}
+.pe-stage canvas{display:block;touch-action:none;cursor:grab}.pe-stage canvas:active{cursor:grabbing}
+.pe-tip{position:absolute;left:0;right:0;bottom:6px;text-align:center;font-size:11px;color:rgba(255,255,255,.75);pointer-events:none}
+.pe-tabs{display:flex;gap:6px;margin:12px 0 8px;background:color-mix(in srgb,var(--ink) 6%,transparent);padding:4px;border-radius:12px}
+.pe-tabs button{flex:1;border:0;background:none;padding:8px;border-radius:9px;font-weight:700;font-size:13px;color:var(--muted);cursor:pointer}
+.pe-tabs button.on{background:var(--surface,#fff);color:var(--primary);box-shadow:0 1px 6px rgba(0,0,0,.1)}
+.pe-asp,.pe-row{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.pe-asp button,.pe-row button{border:1px solid var(--border,#e3e8e6);background:var(--surface,#fff);color:var(--ink);border-radius:20px;padding:7px 12px;font-size:12.5px;font-weight:600;cursor:pointer}
+.pe-asp button.on{background:var(--primary);border-color:var(--primary);color:#fff}
+.pe-sl{display:flex;align-items:center;gap:10px;margin:6px 0 10px;font-size:12.5px;color:var(--muted)}
+.pe-sl span{width:78px;flex:none}.pe-sl input{flex:1;accent-color:var(--primary)}

@@ -174,6 +174,98 @@ function readImageFile(file, max=760){ return new Promise((resolve,reject)=>{
       try{ resolve(c.toDataURL('image/jpeg',0.82)); }catch(e){ reject(e); } };
     img.src=fr.result; };
   fr.readAsDataURL(file); }); }
+/* Crop & edit a photo before it is uploaded: pan, zoom, rotate, flip, aspect ratio, brightness /
+   contrast / saturation. Resolves a compact JPEG data URL, or null when the person cancels. */
+function editImageFile(file, max=760, { aspect='orig', title='Edit photo' }={}){ return new Promise((resolve,reject)=>{
+  if(!file) return reject(new Error('no file'));
+  if(!/^image\//.test(file.type||'image/')) return reject(new Error('not an image'));
+  const fr=new FileReader(); fr.onerror=()=>reject(fr.error);
+  fr.onload=()=>{ const img=new Image(); img.onerror=()=>reject(new Error('bad image')); img.onload=()=>open(img); img.src=fr.result; };
+  fr.readAsDataURL(file);
+  function open(img){
+    const ASP=[['orig','Original'],['1:1','Square'],['4:3','4:3'],['16:9','16:9'],['3:4','Portrait']];
+    const st={ rot:0, flip:1, zoom:1, ox:0, oy:0, aspect, b:100, c:100, sat:100 };
+    const host=document.createElement('div'); host.className='pe-wrap'; host.setAttribute('role','dialog'); host.setAttribute('aria-label',title);
+    host.innerHTML=`<div class="pe-bg"></div><div class="pe">
+      <div class="pe-hd"><button type="button" class="pe-x" data-act="cancel" aria-label="Cancel">✕</button><b>${esc(title)}</b><button type="button" class="btn sm" data-act="done">Use photo</button></div>
+      <div class="pe-stage"><canvas></canvas><small class="pe-tip">Drag to move · pinch or use the slider to zoom</small></div>
+      <div class="pe-tabs" role="tablist"><button type="button" class="on" data-tab="crop">Crop</button><button type="button" data-tab="adjust">Adjust</button></div>
+      <div class="pe-panel" data-panel="crop">
+        <div class="pe-asp">${ASP.map(([v,l])=>`<button type="button" data-asp="${v}" class="${v===st.aspect?'on':''}">${l}</button>`).join('')}</div>
+        <label class="pe-sl"><span>Zoom</span><input type="range" min="1" max="4" step="0.01" value="1" data-k="zoom"/></label>
+        <div class="pe-row"><button type="button" data-act="rotl">⟲ Rotate left</button><button type="button" data-act="rotr">⟳ Rotate right</button><button type="button" data-act="flip">⇋ Flip</button><button type="button" data-act="reset">Reset</button></div>
+      </div>
+      <div class="pe-panel" data-panel="adjust" hidden>
+        <label class="pe-sl"><span>Brightness</span><input type="range" min="50" max="150" value="100" data-k="b"/></label>
+        <label class="pe-sl"><span>Contrast</span><input type="range" min="50" max="150" value="100" data-k="c"/></label>
+        <label class="pe-sl"><span>Saturation</span><input type="range" min="0" max="200" value="100" data-k="sat"/></label>
+      </div></div>`;
+    document.body.appendChild(host);
+    const cv=host.querySelector('canvas'), ctx=cv.getContext('2d'), stage=host.querySelector('.pe-stage');
+    let W=0,H=0,cw=0,ch=0;
+    const nat=()=>st.rot%180?[img.naturalHeight,img.naturalWidth]:[img.naturalWidth,img.naturalHeight];
+    const ratio=()=>{ const [rw,rh]=nat(); if(st.aspect==='orig') return rw/rh; const [a,b]=st.aspect.split(':').map(Number); return a/b; };
+    const layout=()=>{ const dpr=window.devicePixelRatio||1; W=stage.clientWidth; H=Math.max(220,Math.min(420,Math.round(window.innerHeight*0.45)));
+      cv.width=W*dpr; cv.height=H*dpr; cv.style.width=W+'px'; cv.style.height=H+'px'; ctx.setTransform(dpr,0,0,dpr,0,0);
+      const r=ratio(), pw=W-32, ph=H-32; if(pw/ph>r){ ch=ph; cw=ph*r; } else { cw=pw; ch=pw/r; } };
+    const scale=()=>{ const [rw,rh]=nat(); return Math.max(cw/rw, ch/rh)*st.zoom; };
+    const clamp=()=>{ const [rw,rh]=nat(), k=scale(); const mx=Math.max(0,(rw*k-cw)/2), my=Math.max(0,(rh*k-ch)/2); st.ox=Math.min(mx,Math.max(-mx,st.ox)); st.oy=Math.min(my,Math.max(-my,st.oy)); };
+    const paintImg=(c,cx,cy,k)=>{ c.save(); c.filter=`brightness(${st.b}%) contrast(${st.c}%) saturate(${st.sat}%)`; c.translate(cx,cy); c.rotate(st.rot*Math.PI/180); c.scale(st.flip,1);
+      c.drawImage(img,-img.naturalWidth*k/2,-img.naturalHeight*k/2,img.naturalWidth*k,img.naturalHeight*k); c.restore(); };
+    const draw=()=>{ clamp(); ctx.clearRect(0,0,W,H); ctx.fillStyle='#0b1311'; ctx.fillRect(0,0,W,H);
+      paintImg(ctx,W/2+st.ox,H/2+st.oy,scale());
+      const x=(W-cw)/2, y=(H-ch)/2; ctx.fillStyle='rgba(0,0,0,.55)'; ctx.beginPath(); ctx.rect(0,0,W,H); ctx.rect(x,y,cw,ch); ctx.fill('evenodd');
+      ctx.strokeStyle='#fff'; ctx.lineWidth=1.5; ctx.strokeRect(x,y,cw,ch); ctx.strokeStyle='rgba(255,255,255,.35)'; ctx.lineWidth=1; ctx.beginPath();
+      for(const f of [1/3,2/3]){ ctx.moveTo(x+cw*f,y); ctx.lineTo(x+cw*f,y+ch); ctx.moveTo(x,y+ch*f); ctx.lineTo(x+cw,y+ch*f); } ctx.stroke(); };
+    const relayout=()=>{ layout(); draw(); };
+    const zoomEl=host.querySelector('[data-k="zoom"]');
+    const setZoom=z=>{ st.zoom=Math.min(4,Math.max(1,z)); zoomEl.value=st.zoom; draw(); };
+    // drag / pinch
+    const pts=new Map(); let pinch0=0, zoom0=1;
+    cv.addEventListener('pointerdown',e=>{ cv.setPointerCapture(e.pointerId); pts.set(e.pointerId,{x:e.clientX,y:e.clientY}); if(pts.size===2){ const [a,b]=[...pts.values()]; pinch0=Math.hypot(a.x-b.x,a.y-b.y); zoom0=st.zoom; } });
+    cv.addEventListener('pointermove',e=>{ const p=pts.get(e.pointerId); if(!p) return;
+      if(pts.size===1){ st.ox+=e.clientX-p.x; st.oy+=e.clientY-p.y; pts.set(e.pointerId,{x:e.clientX,y:e.clientY}); draw(); }
+      else { pts.set(e.pointerId,{x:e.clientX,y:e.clientY}); const [a,b]=[...pts.values()]; if(pinch0) setZoom(zoom0*Math.hypot(a.x-b.x,a.y-b.y)/pinch0); } });
+    const up=e=>{ pts.delete(e.pointerId); if(pts.size<2) pinch0=0; }; cv.addEventListener('pointerup',up); cv.addEventListener('pointercancel',up);
+    cv.addEventListener('wheel',e=>{ e.preventDefault(); setZoom(st.zoom*(e.deltaY<0?1.08:1/1.08)); },{passive:false});
+    host.querySelectorAll('input[type=range]').forEach(r=>r.oninput=()=>{ st[r.dataset.k]=Number(r.value); draw(); });
+    host.querySelectorAll('[data-asp]').forEach(b=>b.onclick=()=>{ st.aspect=b.dataset.asp; host.querySelectorAll('[data-asp]').forEach(x=>x.classList.toggle('on',x===b)); relayout(); });
+    host.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{ host.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('on',x===b)); host.querySelectorAll('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!==b.dataset.tab); });
+    const close=v=>{ window.removeEventListener('resize',relayout); host.classList.add('out'); setTimeout(()=>host.remove(),160); resolve(v); };
+    host.querySelector('.pe-bg').onclick=()=>close(null);
+    host.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>{ const a=b.dataset.act;
+      if(a==='cancel') return close(null);
+      if(a==='rotl'||a==='rotr'){ st.rot=(st.rot+(a==='rotr'?90:270))%360; st.ox=st.oy=0; return relayout(); }
+      if(a==='flip'){ st.flip*=-1; return draw(); }
+      if(a==='reset'){ Object.assign(st,{rot:0,flip:1,zoom:1,ox:0,oy:0,b:100,c:100,sat:100}); host.querySelectorAll('input[type=range]').forEach(r=>r.value=st[r.dataset.k]); return relayout(); }
+      if(a==='done'){ const k=scale(); let ow=cw/k, oh=ch/k; const f=Math.min(1,max/Math.max(ow,oh)); ow=Math.max(1,Math.round(ow*f)); oh=Math.max(1,Math.round(oh*f));
+        const out=document.createElement('canvas'); out.width=ow; out.height=oh; const o=out.getContext('2d'); o.fillStyle='#fff'; o.fillRect(0,0,ow,oh);
+        o.scale(ow/cw,oh/ch); o.translate(-(W-cw)/2,-(H-ch)/2); paintImg(o,W/2+st.ox,H/2+st.oy,k);
+        try{ close(out.toDataURL('image/jpeg',0.85)); }catch(e){ reject(e); host.remove(); } } });
+    window.addEventListener('resize',relayout);
+    requestAnimationFrame(relayout);
+  }
+}); }
+/* Special-day / holiday timings editor. Mutates `list` in place:
+   [{date:'YYYY-MM-DD', label, closed:boolean, open:'HH:MM', close:'HH:MM'}] */
+function mountSpecialHours(host, list, { open='09:00', close='21:00' }={}){
+  if(!host) return;
+  const paint=()=>{ host.innerHTML=`<div class="shx">${list.length?list.map((x,i)=>`<div class="shx-row" data-i="${i}">
+      <div class="shx-top"><div class="input"><input type="date" data-sh="date" value="${esc(x.date||'')}" aria-label="Date"/></div>
+        <div class="input"><input data-sh="label" value="${esc(x.label||'')}" maxlength="60" placeholder="e.g. Onam, Diwali" aria-label="Occasion"/></div>
+        <button type="button" class="shx-del" data-shdel aria-label="Remove this day">✕</button></div>
+      <div class="shx-bot"><label class="shx-closed"><input type="checkbox" data-sh="closed" ${x.closed?'checked':''}/> <span>Closed all day</span></label>
+        ${x.closed?'':`<div class="input"><input type="time" data-sh="open" value="${esc(x.open||open)}" aria-label="Opening time"/></div><span class="shx-to">to</span><div class="input"><input type="time" data-sh="close" value="${esc(x.close||close)}" aria-label="Closing time"/></div>`}</div></div>`).join('')
+      :'<p class="shx-empty">No special days added. Add festivals, public holidays or any day with different timings.</p>'}
+      <button type="button" class="shx-add" data-shadd>＋ Add special day / holiday</button></div>`;
+    host.querySelectorAll('.shx-row').forEach(r=>{ const x=list[Number(r.dataset.i)];
+      r.querySelectorAll('[data-sh]').forEach(inp=>{ inp.onchange=inp.oninput=()=>{ const k=inp.dataset.sh; x[k]=k==='closed'?inp.checked:inp.value; if(k==='closed') paint(); }; });
+      r.querySelector('[data-shdel]').onclick=()=>{ list.splice(Number(r.dataset.i),1); paint(); }; });
+    host.querySelector('[data-shadd]').onclick=()=>{ const d=new Date(Date.now()+5.5*3600e3); d.setUTCDate(d.getUTCDate()+1); list.push({ date:d.toISOString().slice(0,10), label:'', closed:false, open, close }); paint(); }; };
+  paint();
+}
+function specialHoursError(list){ const seen=new Set(); for(const x of list||[]){ if(!/^\d{4}-\d{2}-\d{2}$/.test(x.date||'')) return 'Pick a date for each special day'; if(seen.has(x.date)) return 'Each special day can only be added once'; seen.add(x.date);
+  if(!x.closed&&(!x.open||!x.close)) return 'Add opening and closing times for each special day, or mark it closed'; } return ''; }
 function toast(msg){ const t = h(`<div class="toast">${esc(msg)}</div>`); $('#toast-host').appendChild(t); setTimeout(()=>{ t.style.opacity='0'; t.style.transition='.3s'; setTimeout(()=>t.remove(),300); }, 2200); }
 
 async function api(pathname, opts={}) {
@@ -1953,29 +2045,39 @@ function gtSet(lang){
   } else if(!apply() && lang==='en'){ location.reload(); }
 }
 /* searchable bottom-sheet picker for long lists */
-function pregPicker({ title, items, value, onPick, other=true, placeholder='Search…' }){
+function pregPicker({ title, items, value, onPick, other=true, placeholder='Search…', multi=false }){
+  const picked=new Set(multi?(Array.isArray(value)?value:(value?[value]:[])).map(String):[]);
   const host=document.createElement('div'); host.className='pk-wrap'; host.setAttribute('role','dialog'); host.setAttribute('aria-label',title);
   const list=(items||[]).map(it=>typeof it==='string'?{v:it,l:it}:it);
   if(other && !list.some(x=>x.v===PREG_OTHER)) list.push({ v:PREG_OTHER, l:'Other (type your own)', sub:'Not in the list? Choose this' });
   host.innerHTML=`<div class="pk-bg"></div><div class="pk"><div class="pk-hd"><b>${esc(title)}</b><button class="pk-x" aria-label="Close">✕</button></div>
     ${list.length>8?`<div class="input pk-s">${I.search||'🔍'}<input type="search" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}" autocomplete="off"/></div>`:''}
-    <div class="pk-list" role="listbox"></div></div>`;
+    <div class="pk-list" role="listbox" ${multi?'aria-multiselectable="true"':''}></div>
+    ${multi?`<div class="pk-ft"><button type="button" class="btn ghost sm" data-clear>Clear</button><button type="button" class="btn sm" data-done>Done</button></div>`:''}</div>`;
   document.body.appendChild(host);
   const box=host.querySelector('.pk-list'), q=host.querySelector('input');
   const norm=s=>String(s).toLowerCase().normalize('NFKD').replace(/[^a-z0-9ഀ-ൿ]/g,'');
   const paint=()=>{ const t=norm(q?q.value:''); const f=list.filter(x=>x.v===PREG_OTHER||!t||norm(x.l+' '+(x.sub||'')).includes(t));
-    let grp=''; box.innerHTML=f.map(x=>{ const g=x.group&&x.group!==grp?(grp=x.group,`<div class="pk-g">${esc(x.group)}</div>`):''; return g+`<button type="button" role="option" class="${String(x.v)===String(value)?'on':''}" data-v="${esc(String(x.v))}"><span>${esc(x.l)}</span>${x.sub?`<small>${esc(x.sub)}</small>`:''}</button>`; }).join('')||'<p class="pk-none">No matches</p>';
-    box.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{ close(); const it=list.find(x=>String(x.v)===b.dataset.v); onPick(it?it.v:b.dataset.v); }); };
+    const isOn=v=>multi?picked.has(String(v)):String(v)===String(value);
+    let grp=''; box.innerHTML=f.map(x=>{ const g=x.group&&x.group!==grp?(grp=x.group,`<div class="pk-g">${esc(x.group)}</div>`):''; return g+`<button type="button" role="option" aria-selected="${isOn(x.v)}" class="${isOn(x.v)?'on':''} ${multi?'pk-m':''}" data-v="${esc(String(x.v))}">${multi?'<i class="pk-cb" aria-hidden="true"></i>':''}<span>${esc(x.l)}</span>${x.sub?`<small>${esc(x.sub)}</small>`:''}</button>`; }).join('')||'<p class="pk-none">No matches</p>';
+    box.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{ if(multi){ const v=b.dataset.v; picked.has(v)?picked.delete(v):picked.add(v); b.classList.toggle('on',picked.has(v)); b.setAttribute('aria-selected',picked.has(v)); count(); return; }
+      close(); const it=list.find(x=>String(x.v)===b.dataset.v); onPick(it?it.v:b.dataset.v); }); };
+  const count=()=>{ const d=host.querySelector('[data-done]'); if(d) d.textContent=picked.size?`Done (${picked.size})`:'Done'; };
   const close=()=>{ host.classList.add('out'); setTimeout(()=>host.remove(),160); };
   host.querySelector('.pk-bg').onclick=close; host.querySelector('.pk-x').onclick=close;
   if(q){ q.oninput=paint; setTimeout(()=>q.focus(),60); }
+  if(multi){ host.querySelector('[data-done]').onclick=()=>{ close(); onPick(list.map(x=>String(x.v)).filter(v=>picked.has(v))); };
+    host.querySelector('[data-clear]').onclick=()=>{ picked.clear(); paint(); count(); }; count(); }
   paint(); const on=box.querySelector('.on'); if(on) on.scrollIntoView({block:'center'});
 }
 SCREENS.p_register = async (el) => {
   if(!pregDraft) pregDraft={ step:1, partner_type:'goods', same_number:true, payment_methods:['cash'], delivery_mode:'pickup_delivery', delivery_radius_km:3,
     open_time:'09:00', close_time:'21:00', plan_id:null, weekly_holiday:'None', available_days:['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'],
-    home_service:'', onsite_service:'', emergency_service:'', appointment_required:'', open:{}, err:{}, t0:0 };
+    home_service:'', onsite_service:'', emergency_service:'', appointment_required:'', special_hours:[], shop_subcategory:[], service_subcategory:[], open:{}, err:{}, t0:0 };
+  if(!Array.isArray(pregDraft.special_hours)) pregDraft.special_hours=[];
   const D=pregDraft;
+  const subsOf=k=>Array.isArray(D[k])?D[k]:(D[k]?[D[k]]:[]);   // sub-categories: optional, any number
+  const subLabel=k=>subsOf(k).map(v=>v===PREG_OTHER?(D.subcategory_other||'Other'):v).join(', ');
   el.innerHTML=`<div class="auth-wrap preg"><div class="sk" style="height:300px;border-radius:18px"></div></div>`;
   let opt; try{ opt=await api('/partner/register/options'); }catch(e){ el.innerHTML=errorState(e.message,()=>routeRender()); return; }
   const days=opt.weekdays||['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
@@ -1994,7 +2096,7 @@ SCREENS.p_register = async (el) => {
   const yn=(k,label)=>`<div class="field"><label>${label}</label><div class="preg-seg">${[['yes','Yes'],['no','No']].map(([v,l])=>`<button type="button" data-yn="${k}" data-v="${v}" class="${D[k]===v?'on':''}">${l}</button>`).join('')}</div></div>`;
   const photo=(k,label)=>`<div class="field"><label>${label}</label>
     <label class="preg-photo sm ${D[k]?'has':''}">${D[k]?`<img src="${D[k]}" alt=""/>`:`<span>${PI.camera}</span><em>Add photo</em>`}<input type="file" accept="image/*" data-photo="${k}" hidden/></label>
-    ${D[k]?`<a href="#" class="preg-photo-x" data-rmphoto="${k}">Remove</a>`:''}</div>`;
+    ${D[k]?`<div class="preg-photo-acts"><a href="#" class="preg-photo-e" data-editphoto="${k}">Crop / edit</a><a href="#" class="preg-photo-x" data-rmphoto="${k}">Remove</a></div>`:''}</div>`;
   const sect=(key,title,sub,html)=>`<details class="preg-opt" data-open="${key}" ${D.open[key]?'open':''}><summary><b>${title}</b><small>${sub}</small></summary><div class="preg-optb">${html}</div></details>`;
   const head=(t,n)=>`<div class="preg-sh"><i>${n}</i><span>${t}</span></div>`;
   // ---- data helpers ----
@@ -2011,15 +2113,15 @@ SCREENS.p_register = async (el) => {
     const lb=lbSel(), g=G();
     const ck=g?'shop_category':'service_category', sk=g?'shop_subcategory':'service_subcategory';
     const catShown=D[ck]===PREG_OTHER?'Other':D[ck];
-    const subShown=D[sk]===PREG_OTHER?'Other':D[sk];
+    const subShown=subLabel(sk);
     return `
       ${head('Your business','1')}
       <div class="field"><label>I want to list</label><div class="preg-seg" role="group" aria-label="Business type">${[['goods','A shop'],['service','A service']].map(([v,l])=>`<button type="button" data-ptype="${v}" class="${D.partner_type===v?'on':''}">${l}</button>`).join('')}</div></div>
       ${inp('business_name',g?'Shop name *':'Business name','maxlength="100" placeholder="'+(g?'e.g. Fresh Basket Supermarket':'e.g. Anil Electricals')+'" autocomplete="off"',g?'':'Leave blank if you work under your own name.')}
       ${pick(ck,'Main category *',catShown,'Choose a category')}
       ${D[ck]===PREG_OTHER?other('category_other','Your category *',g?'e.g. Musical instruments':'e.g. Pest control'):''}
-      ${D[ck]&&D[ck]!==PREG_OTHER?pick(sk,'Sub-category *',subShown,'Choose a sub-category'):''}
-      ${(D[sk]===PREG_OTHER&&D[ck]!==PREG_OTHER)?other('subcategory_other',g?'Describe your shop *':'Describe your service *',g?'e.g. Bridal sarees':'e.g. Inverter repair'):''}
+      ${D[ck]&&D[ck]!==PREG_OTHER?pick(sk,'Sub-categories (optional)',subShown,'Choose one or more',false)+`<small class="preg-hint" style="display:block;margin:-6px 0 12px">Optional — pick every type that fits your ${g?'shop':'work'}.</small>`:''}
+      ${(subsOf(sk).includes(PREG_OTHER)&&D[ck]!==PREG_OTHER)?other('subcategory_other',g?'Describe your shop':'Describe your service',g?'e.g. Bridal sarees':'e.g. Inverter repair'):''}
       ${inp('name','Owner name *','autocomplete="off" maxlength="80" placeholder="As on your ID" data-name')}
       ${head('Contact','2')}
       ${phone('phone','Owner mobile *','You will sign in with this number.')}
@@ -2035,10 +2137,13 @@ SCREENS.p_register = async (el) => {
       ${lb&&lb.wards>0?pick('locality','Locality / place (optional)',D.locality===PREG_OTHER?'Other':D.locality,'Choose locality'):''}
       ${D.locality===PREG_OTHER||(lb&&lb.wards===0)?inp('locality_other','Locality / place (optional)','placeholder="e.g. Pantheerankavu" maxlength="120" autocomplete="off"'):''}
       ${ta('address','Address','Building, street — filled from your location')}
-      ${half(inp('pincode','PIN code','inputmode="numeric" maxlength="6" placeholder="Detected automatically" autocomplete="off"',D.pinAuto&&D.pincode?'Detected from your location — edit if needed':''),inp('landmark','Nearby landmark (optional)','placeholder="Near…" autocomplete="off"'))}
+      ${half(F('pincode','PIN code',`<div class="input preg-pin"><input id="pincode" data-k="pincode" value="${val('pincode')}" inputmode="numeric" maxlength="6" placeholder="${D.pinState==='loading'?'Detecting…':'6-digit PIN'}" autocomplete="postal-code" data-pincode/><button type="button" class="preg-eye" id="pgpin" ${D.pinState==='loading'?'disabled':''}>${D.pinState==='loading'?'…':'Detect'}</button></div>`,
+               D.pinState==='loading'?'Detecting your PIN code…':D.pinState==='fail'?'Could not detect it — please type your PIN code':D.pinAuto&&D.pincode?'Detected automatically — edit if needed':(D.local_body_id?'':'Choose your panchayat to detect it')),
+             inp('landmark','Nearby landmark (optional)','placeholder="Near…" autocomplete="off"'))}
       ${sect('hours','Timings & availability','Optional',`<div class="field"><label>Available days</label><div class="preg-days">${days.map(d=>`<label><input type="checkbox" data-day="${d}" ${D.available_days.includes(d)?'checked':''}/><span>${d.slice(0,3)}</span></label>`).join('')}</div></div>
           ${half(F('open_time','Opening time',`<div class="input"><input id="open_time" data-k="open_time" type="time" value="${val('open_time')}"/></div>`),F('close_time','Closing time',`<div class="input"><input id="close_time" data-k="close_time" type="time" value="${val('close_time')}"/></div>`))}
           ${sel('weekly_holiday','Weekly holiday',['None',...days],'Choose')}
+          <div class="field" data-f="special_hours"><label>Special days &amp; holidays</label><small class="preg-hint" style="display:block;margin:0 0 8px">Different opening and closing times for festivals, public holidays or any particular day.</small><div id="pgsh"></div>${fe('special_hours')}</div>
           <div class="preg-yn">${yn('home_service','Home service?')}${yn('onsite_service','On-site service?')}${yn('emergency_service','Emergency service?')}${yn('appointment_required','Appointment needed?')}</div>`)}
       ${sect('photos','Photos','Optional',`<div class="preg-ph3">${photo('front_photo','Front / work')}${photo('inside_photo','Inside')}${photo('logo','Logo / profile')}</div>`)}
       ${sect('about','About your business','Optional',`${ta('description','Description','What you do, areas you cover, specialities')}${half(inp('experience_years','Years of experience','type="number" inputmode="numeric" min="0" max="70" placeholder="e.g. 5"'),inp('year_established','Year established','type="number" inputmode="numeric" min="1900" max="'+new Date().getFullYear()+'" placeholder="e.g. 2012"'))}${inp('email','Email address','type="email" autocomplete="email" placeholder="you@example.com"')}`)}`;
@@ -2057,7 +2162,7 @@ SCREENS.p_register = async (el) => {
     const plans=opt.plans.slice().sort((a,b)=>(a.id===tr.plan_id?-1:b.id===tr.plan_id?1:0));
     const ck=G()?'shop_category':'service_category', sk=G()?'shop_subcategory':'service_subcategory';
     const cat=D[ck]===PREG_OTHER?D.category_other:D[ck];
-    const sub=(D[sk]===PREG_OTHER||D[ck]===PREG_OTHER)?D.subcategory_other:D[sk];
+    const sub=D[ck]===PREG_OTHER?D.subcategory_other:subLabel(sk);
     const ph=v=>v?'+91 '+v:'';
     return `
       <div class="field" data-f="plan_id"><label>Choose a plan</label><div class="preg-plans">${plans.map(p=>{ const trial=p.id===tr.plan_id; const full=trial&&!tr.available;
@@ -2069,6 +2174,8 @@ SCREENS.p_register = async (el) => {
       <div class="preg-card"><div class="preg-ct">Business <a href="#" data-edit="1">Edit</a></div>${row('Name',D.business_name||D.name)}${row('Category',cat)}${row('Sub-category',sub)}${row('Owner',D.name)}</div>
       <div class="preg-card"><div class="preg-ct">Contact <a href="#" data-edit="1">Edit</a></div>${row('Owner mobile',ph(D.phone))}${row('Business mobile',ph(D.same_number?D.phone:D.shop_phone))}${row('WhatsApp',ph(D.same_number?D.phone:D.whatsapp))}</div>
       <div class="preg-card"><div class="preg-ct">Location <a href="#" data-edit="1">Edit</a></div>${row('District',D.district)}${row(lb?lb.type:'Local body',lb&&lb.name)}${row('Locality',D.locality===PREG_OTHER||(lb&&lb.wards===0)?D.locality_other:D.locality)}${row('Map location',D.maps_url?'Added':'')}</div>
+      <div class="preg-card"><div class="preg-ct">Timings <a href="#" data-edit="1" data-open-sec="hours">Edit</a></div>${row('Hours',(D.open_time||'')+' – '+(D.close_time||''))}${row('Weekly holiday',D.weekly_holiday)}${row('Special days',D.special_hours.length?D.special_hours.map(x=>`${x.date}${x.label?' ('+x.label+')':''}: ${x.closed?'Closed':x.open+'–'+x.close}`).join(' · '):'')}</div>
+      <div class="preg-card"><div class="preg-ct">Photos <a href="#" data-edit="1" data-open-sec="photos">Edit</a></div>${row('Photos added',['front_photo','inside_photo','logo'].filter(k=>D[k]).length||'')}</div>
       <div class="preg-card"><div class="preg-ct">Documents <a href="#" data-edit="2">Edit</a></div>${row('GSTIN',D.gstin)}${D.fssai?row('FSSAI',D.fssai):''}${row('Trade licence',D.trade_license)}</div>
       <label class="preg-agree" data-f="agree"><input type="checkbox" id="agree" ${D.agree?'checked':''}/> <span>I confirm these details are correct and agree to the Local Link partner terms.</span></label>${fe('agree')}`;
   };
@@ -2079,7 +2186,7 @@ SCREENS.p_register = async (el) => {
     const ck=G()?'shop_category':'service_category', sk=G()?'shop_subcategory':'service_subcategory';
     if(G()&&!D.business_name) e.business_name='Enter your shop name';
     if(!D[ck]) e[ck]='Choose a main category'; else if(D[ck]===PREG_OTHER){ if(!D.category_other) e.category_other='Type your category'; }
-    else { if(!D[sk]) e[sk]='Choose a sub-category'; else if(D[sk]===PREG_OTHER&&!D.subcategory_other) e.subcategory_other=G()?'Describe your shop':'Describe your service'; }
+    // sub-categories are optional (and several can be chosen)
     if(!D.name) e.name='Enter the owner name'; else if(!NAME_RE.test(D.name)) e.name='Name can only contain letters and spaces';
     if(!tel(D.phone)) e.phone='Please enter 10 digit number';
     if(!D.same_number){ if(!tel(D.shop_phone)) e.shop_phone='Please enter 10 digit number'; if(!tel(D.whatsapp)) e.whatsapp='Please enter 10 digit number'; }
@@ -2088,6 +2195,7 @@ SCREENS.p_register = async (el) => {
     else if(!D.local_body_id) e.local_body_id='Choose your local body';
 
     if(D.pincode&&!/^\d{6}$/.test(D.pincode)) e.pincode='PIN code must be 6 digits';
+    { const se=specialHoursError(D.special_hours); if(se){ e.special_hours=se; D.open.hours=true; } }
     if(D.email&&!/^\S+@\S+\.\S+$/.test(D.email)) { e.email='Enter a valid email'; D.open.about=true; }
     const y=Number(D.year_established); if(D.year_established&&!(y>=1900&&y<=new Date().getFullYear())) { e.year_established='Enter a valid year'; D.open.about=true; }
     return e; };
@@ -2120,11 +2228,11 @@ SCREENS.p_register = async (el) => {
     el.addEventListener('input',touch,{once:true}); el.addEventListener('click',touch,{once:true});
     const on=(q,fn)=>el.querySelectorAll(q).forEach(b=>b.onclick=async(e)=>{ e.preventDefault(); sync(); await fn(b); draw(); });
     on('[data-yn]',b=>{ D[b.dataset.yn]=D[b.dataset.yn]===b.dataset.v?'':b.dataset.v; });
-    on('[data-ptype]',b=>{ if(D.partner_type!==b.dataset.ptype){ D.partner_type=b.dataset.ptype; ['shop_category','shop_subcategory','service_category','service_subcategory','category_other','subcategory_other'].forEach(k=>D[k]=''); D.err={}; } });
+    on('[data-ptype]',b=>{ if(D.partner_type!==b.dataset.ptype){ D.partner_type=b.dataset.ptype; ['shop_category','service_category','category_other','subcategory_other'].forEach(k=>D[k]=''); D.shop_subcategory=[]; D.service_subcategory=[]; D.err={}; } });
     on('[data-mode]',b=>{ D.delivery_mode=b.dataset.mode; });
     on('[data-plan]',b=>{ D.plan_id=Number(b.dataset.plan); delete D.err.plan_id; });
     on('[data-rmphoto]',b=>{ D[b.dataset.rmphoto]=''; });
-    on('[data-edit]',b=>{ D.step=Number(b.dataset.edit); });
+    on('[data-edit]',b=>{ D.step=Number(b.dataset.edit); if(b.dataset.openSec) D.open[b.dataset.openSec]=true; });
     on('#pweye',()=>{ D.showpw=!D.showpw; });
     el.querySelectorAll('[data-info]').forEach(x=>{ const t=(e)=>{ e.preventDefault(); e.stopPropagation(); sync(); D.showInfo=!D.showInfo; draw(); }; x.onclick=t; x.onkeydown=e=>{ if(e.key==='Enter'||e.key===' ') t(e); }; });
     el.querySelectorAll('[data-lang]').forEach(b=>b.onclick=()=>{ sync(); const l=b.dataset.lang; if(l===gtLang()) return; gtSet(l); setTimeout(draw,50); });
@@ -2147,15 +2255,15 @@ SCREENS.p_register = async (el) => {
           onPick:v=>{ D.locality=v; delete D.err.locality; draw(); } }); }
       if(k==='service_category') pregPicker({ title:'Main category', placeholder:'Search categories', value:D.service_category,
           items:opt.service_categories.map(c=>({ v:c.name, l:c.name, sub:c.subs.filter(x=>x!==PREG_OTHER).join(' · ') })),
-          onPick:v=>{ if(v!==D.service_category){ D.service_category=v; D.service_subcategory=''; D.subcategory_other=''; D.category_other=''; } delete D.err.service_category;
+          onPick:v=>{ if(v!==D.service_category){ D.service_category=v; D.service_subcategory=[]; D.subcategory_other=''; D.category_other=''; } delete D.err.service_category;
             draw(); const sc=svcCat(); if(sc) setTimeout(()=>{ const b=el.querySelector('[data-pick="service_subcategory"]'); if(b) b.click(); },180); } });
-      if(k==='service_subcategory'){ const sc=svcCat(); if(sc) pregPicker({ title:sc.name, placeholder:'Search', value:D.service_subcategory,
+      if(k==='service_subcategory'){ const sc=svcCat(); if(sc) pregPicker({ title:sc.name+' · choose any', placeholder:'Search', value:subsOf('service_subcategory'), multi:true,
           items:sc.subs.filter(x=>x!==PREG_OTHER), onPick:v=>{ D.service_subcategory=v; delete D.err.service_subcategory; draw(); } }); }
       if(k==='shop_category') pregPicker({ title:'Main category', placeholder:'Search categories', value:D.shop_category,
           items:(opt.shop_categories||[]).map(c=>({ v:c.name, l:c.name, sub:c.subs.join(' · ') })),
-          onPick:v=>{ if(v!==D.shop_category){ D.shop_category=v; D.shop_subcategory=''; D.subcategory_other=''; D.category_other=''; } delete D.err.shop_category;
+          onPick:v=>{ if(v!==D.shop_category){ D.shop_category=v; D.shop_subcategory=[]; D.subcategory_other=''; D.category_other=''; } delete D.err.shop_category;
             draw(); if(shopCat()) setTimeout(()=>{ const b=el.querySelector('[data-pick="shop_subcategory"]'); if(b) b.click(); },180); } });
-      if(k==='shop_subcategory'){ const sc=shopCat(); if(sc) pregPicker({ title:sc.name, placeholder:'Search', value:D.shop_subcategory,
+      if(k==='shop_subcategory'){ const sc=shopCat(); if(sc) pregPicker({ title:sc.name+' · choose any', placeholder:'Search', value:subsOf('shop_subcategory'), multi:true,
           items:sc.subs, onPick:v=>{ D.shop_subcategory=v; delete D.err.shop_subcategory; draw(); } }); } });
     // live input rules: digits only for phones (+91 is fixed), letters only for names
     el.querySelectorAll('[data-tel]').forEach(i=>{ i.addEventListener('input',()=>{ const d=i.value.replace(/\D/g,'').replace(/^(91|0)(?=\d{10})/,'').slice(0,10); if(d!==i.value) i.value=d; });
@@ -2165,13 +2273,27 @@ SCREENS.p_register = async (el) => {
     el.querySelectorAll('[data-pm]').forEach(c=>c.onchange=()=>{ sync(); D.payment_methods=[...el.querySelectorAll('[data-pm]:checked')].map(x=>x.dataset.pm); draw(); });
     el.querySelectorAll('[data-day]').forEach(c=>c.onchange=()=>{ D.available_days=days.filter(d=>{ const x=el.querySelector(`[data-day="${d}"]`); return x&&x.checked; }); });
     el.querySelectorAll('[data-photo]').forEach(f=>f.onchange=async()=>{ sync(); const file=f.files&&f.files[0]; if(!file) return;
-      try{ D[f.dataset.photo]=await readImageFile(file,1000); draw(); }catch(e){ toast('Could not read that image — try another photo'); } });
+      f.value='';
+      try{ const k=f.dataset.photo; const out=await editImageFile(file,1000,{ aspect:k==='logo'?'1:1':'4:3', title:k==='logo'?'Logo / profile photo':k==='inside_photo'?'Inside photo':'Front / work photo' }); if(out){ D[k]=out; draw(); } }catch(e){ toast('Could not read that image — try another photo'); } });
+    el.querySelectorAll('[data-editphoto]').forEach(b=>b.onclick=async(e)=>{ e.preventDefault(); sync(); const k=b.dataset.editphoto; if(!D[k]) return;
+      try{ const blob=await (await fetch(D[k])).blob(); const out=await editImageFile(new File([blob],'photo.jpg',{type:blob.type||'image/jpeg'}),1000,{ aspect:'orig', title:'Edit photo' }); if(out){ D[k]=out; draw(); } }catch(err){ toast('Could not open that photo'); } });
+    mountSpecialHours($('#pgsh'), D.special_hours, { open:D.open_time||'09:00', close:D.close_time||'21:00' });
+    el.querySelectorAll('[data-pincode]').forEach(i=>i.addEventListener('input',()=>{ const d=i.value.replace(/\D/g,'').slice(0,6); if(d!==i.value) i.value=d; D.pinAuto=false; D.pinState=''; }));
     // PIN code is detected automatically: from the phone's location when access is already allowed,
     // otherwise from the panchayat / locality the person picks (India Post directory).
-    const autoPin=async()=>{ if(D.pincode||!D.district||!D.local_body_id) return; const key=D.local_body_id+'|'+(D.locality||'');
-      if(D._pinKey===key) return; D._pinKey=key;
+    // Re-detects whenever the panchayat / locality changes, unless the person typed the PIN themselves.
+    const autoPin=async(force)=>{ if(!D.district||!D.local_body_id) return; if(D.pincode&&!D.pinAuto&&!force) return;
+      const key=D.local_body_id+'|'+(D.locality||'')+'|'+(D.locality_other||''); if(!force&&D._pinKey===key) return; D._pinKey=key;
+      D.pinState='loading'; if(force) draw(); else { const h=el.querySelector('[data-f="pincode"] .preg-hint'); if(h) h.textContent='Detecting your PIN code…'; }
       try{ const r=await api(`/geo/pincode?district=${encodeURIComponent(D.district)}&local_body_id=${encodeURIComponent(D.local_body_id)}&locality=${encodeURIComponent(D.locality&&D.locality!==PREG_OTHER?D.locality:(D.locality_other||''))}`);
-        if(r.pincode&&!D.pincode){ D.pincode=r.pincode; D.pinAuto=true; const i=el.querySelector('#pincode'); if(i) i.value=r.pincode; else draw(); } }catch(e){} };
+        if(D._pinKey!==key) return;   // a newer lookup has started
+        if(/^\d{6}$/.test(r.pincode||'')&&(force||!D.pincode||D.pinAuto)){ D.pincode=r.pincode; D.pinAuto=true; D.pinState=''; } else D.pinState=D.pincode?'':'fail';
+      }catch(e){ D.pinState=D.pincode?'':'fail'; }
+      if(D.step===1){ sync0(); draw(); } };
+    const sync0=()=>{ el.querySelectorAll('[data-k]').forEach(i=>{ if(i.id!=='pincode') D[i.dataset.k]=i.value.trim(); }); };
+    const pb=$('#pgpin'); if(pb) pb.onclick=()=>{ sync(); if(!D.local_body_id&&!D.lat){ toast('Choose your district and panchayat first, or use your current location'); return; }
+      if(D.lat&&D.lng){ D.pinState='loading'; draw(); api(`/geo/reverse?lat=${D.lat}&lng=${D.lng}`).then(r=>{ if(/^\d{6}$/.test(r.pincode||'')){ D.pincode=r.pincode; D.pinAuto=true; D.pinState=''; draw(); } else { D._pinKey=''; autoPin(true); } }).catch(()=>{ D._pinKey=''; autoPin(true); }); }
+      else { D._pinKey=''; autoPin(true); } };
     const gl=$('#pgloc');
     if(gl&&!D.lat&&!D._autoLoc&&navigator.permissions&&navigator.geolocation){ D._autoLoc=1;
       navigator.permissions.query({name:'geolocation'}).then(st=>{ if(st.state==='granted') gl.click(); }).catch(()=>{}); }
@@ -2180,7 +2302,7 @@ SCREENS.p_register = async (el) => {
       gl.disabled=true; gl.querySelector('b').textContent='Finding your location…';
       navigator.geolocation.getCurrentPosition(async p=>{ const lat=p.coords.latitude, lng=p.coords.longitude; D.lat=lat; D.lng=lng; D.maps_url=`https://www.google.com/maps?q=${lat.toFixed(6)},${lng.toFixed(6)}`;
         try{ const r=await api(`/geo/reverse?lat=${lat}&lng=${lng}`);
-          if(r.address&&!D.address) D.address=r.address; if(r.pincode&&(!D.pincode||D.pinAuto)){ D.pincode=r.pincode; D.pinAuto=true; }
+          if(r.address&&!D.address) D.address=r.address; if(/^\d{6}$/.test(r.pincode||'')&&(!D.pincode||D.pinAuto)){ D.pincode=r.pincode; D.pinAuto=true; D.pinState=''; }
           if(r.district){ if(D.district!==r.district){ D.district=r.district; D.local_body_id=''; D.locality=''; } await loadLb(r.district); }
           if(r.local_body_id&&!D.local_body_id){ D.local_body_id=r.local_body_id; await loadLoc(r.local_body_id); }
           toast(r.local_body_id?'Address filled from your location':'Address filled — please choose your local body');
@@ -2200,7 +2322,7 @@ SCREENS.p_register = async (el) => {
       try{ const body={...D, reg_seconds:D.t0?Math.round((Date.now()-D.t0)/1000):null};
         if(D.locality===PREG_OTHER||(lbSel()&&lbSel().wards===0)) body.locality=PREG_OTHER;
         if(!G()){ delete body.shop_category; delete body.shop_subcategory; } else { delete body.service_category; delete body.service_subcategory; }
-        ['step','err','open','showpw','showInfo','t0'].forEach(k=>delete body[k]);
+        ['step','err','open','showpw','showInfo','t0','pinState','_pinKey','_autoLoc','pinAuto'].forEach(k=>delete body[k]);
         const r=await api('/partner/register',{method:'POST',body});
         token=r.token; me=r.user; localStorage.setItem('ll_token',token); localStorage.setItem('ll_user',JSON.stringify(me));
         pregDraft=null; toast('Submitted for review'); nav.partner=[{name:'p_dash'}]; routeRender();
@@ -2215,17 +2337,59 @@ SCREENS.p_register = async (el) => {
 /* status banner for self-registered shops waiting on / rejected by admin */
 function partnerAppBanner(businesses){
   const b=(businesses||[]).find(x=>x.status&&x.status!=='approved'); if(!b) return '';
-  if(b.status==='pending') return `<div class="preg-status warn"><span>${gi('shield')}</span><div><b>Under review</b><small>${esc(b.name)} is being verified by our team — usually within 24–48 hours. Feel free to look around; you can add products once you're approved.</small></div></div>`;
+  if(b.status==='pending') return `<div class="preg-status warn"><span>${gi('shield')}</span><div><b>Under review</b><small>${esc(b.name)} is being verified by our team — usually within 24–48 hours. Feel free to look around; you can add products once you're approved.</small><button class="btn sm ghost" data-editbiz="${b.id}" style="margin-top:8px">View &amp; edit submitted details</button></div></div>`;
   if(b.status==='rejected') return `<div class="preg-status bad"><span>${gi('shield')}</span><div><b>Your application needs changes</b><small>${esc(b.review_note||'Please check your details and resubmit.')}</small><button class="btn sm" data-resub="${b.id}" style="margin-top:8px">Fix details & resubmit</button></div></div>`;
   return `<div class="preg-status bad"><span>${gi('shield')}</span><div><b>${esc(b.name)} is ${esc(b.status)}</b><small>${esc(b.review_note||'Please contact Local Link support.')}</small></div></div>`;
 }
 function openResubmit(b){
   const f=(k,l,ph='')=>`<div class="field"><label>${l}</label><div class="input"><input id="rs_${k}" value="${esc(b[k]||'')}" placeholder="${ph}"/></div></div>`;
   showSheet('Fix & resubmit', `<p class="muted" style="font-size:12.5px;margin:0 0 10px">Reviewer note: <b>${esc(b.review_note||'—')}</b></p>
-    ${f('address','Shop address')}${f('pincode','Pincode')}${f('landmark','Landmark')}${f('phone','Phone')}${f('gstin','GSTIN')}${f('fssai','FSSAI licence')}${f('trade_license','Trade licence')}
+    ${f('name','Business name')}${f('subcategory','Sub-categories','e.g. Grocery, Vegetables')}${f('address','Shop address')}${f('pincode','Pincode')}${f('landmark','Landmark')}${f('phone','Phone')}${f('gstin','GSTIN')}${f('fssai','FSSAI licence')}${f('trade_license','Trade licence')}
     <button class="btn block" id="rs_go">Resubmit for approval</button>`, ()=>{
-    $('#rs_go').onclick=async()=>{ const body={business_id:b.id}; ['address','pincode','landmark','phone','gstin','fssai','trade_license'].forEach(k=>body[k]=$('#rs_'+k).value);
+    $('#rs_go').onclick=async()=>{ const body={business_id:b.id}; ['name','subcategory','address','pincode','landmark','phone','gstin','fssai','trade_license'].forEach(k=>{ const x=$('#rs_'+k); if(x) body[k]=x.value; });
       try{ await api('/partner/application/resubmit',{method:'POST',body}); closeSheet(); toast('Resubmitted for review'); routeRender(); }catch(e){ toast(e.message); } };
+  });
+}
+/* Partner: view & edit the details they submitted (works while under review and after approval) */
+async function openEditDetails(id){
+  let list; try{ list=await api('/partner/businesses'); }catch(e){ return toast(e.message); }
+  const b=list.find(x=>x.id===id)||list[0]; if(!b) return toast('No business found');
+  const sh=(()=>{ try{ const v=typeof b.special_hours==='string'?JSON.parse(b.special_hours||'[]'):b.special_hours; return Array.isArray(v)?v:[]; }catch(e){ return []; } })();
+  const mins=m=>String(Math.floor((m??0)/60)).padStart(2,'0')+':'+String((m??0)%60).padStart(2,'0');
+  const toMin=v=>{ const [h,m]=(v||'0:0').split(':').map(Number); return h*60+(m||0); };
+  const photos={ cover_url:b.cover_url||'', logo_url:b.logo_url||'' };
+  const f=(k,l,ph='',attrs='')=>`<div class="field" data-f="${k}"><label for="ed_${k}">${l}</label><div class="input"><input id="ed_${k}" value="${esc(b[k]==null?'':String(b[k]))}" placeholder="${ph}" ${attrs}/></div></div>`;
+  const ph=(k,l)=>`<div class="field"><label>${l}</label><label class="preg-photo sm ${photos[k]?'has':''}" data-ph="${k}">${photos[k]?`<img src="${esc(photos[k])}" alt=""/>`:`<span>${PI.camera}</span><em>Add photo</em>`}<input type="file" accept="image/*" data-edfile="${k}" hidden/></label></div>`;
+  showSheet('Edit business details', `
+    <p class="muted" style="font-size:12.5px;margin:0 0 12px">${b.status==='pending'?'Your application is under review — changes you save here are sent to the reviewer.':'Changes are visible to customers as soon as you save.'}</p>
+    ${f('name','Business name *','','maxlength="100"')}
+    ${f('subcategory','Sub-categories (optional)','e.g. Grocery, Vegetables','maxlength="200"')}
+    <div class="field"><label for="ed_description">About</label><div class="input"><textarea id="ed_description" rows="2">${esc(b.description||'')}</textarea></div></div>
+    ${f('phone','Business phone','','inputmode="tel"')}${f('whatsapp','WhatsApp','','inputmode="tel"')}${f('contact_email','Email','you@example.com','type="email"')}
+    ${f('address','Address')}
+    <div class="row" style="gap:10px"><div style="flex:1;min-width:0">${f('pincode','PIN code','6-digit PIN','inputmode="numeric" maxlength="6"')}</div><div style="flex:1;min-width:0">${f('landmark','Landmark','Near…')}</div></div>
+    <div class="row" style="gap:10px"><div class="field" style="flex:1"><label>Opens</label><div class="input"><input id="ed_om" type="time" value="${mins(b.open_min??540)}"/></div></div>
+      <div class="field" style="flex:1"><label>Closes</label><div class="input"><input id="ed_cm" type="time" value="${mins(b.close_min??1290)}"/></div></div></div>
+    <div class="field"><label>Special days &amp; holidays</label><div id="ed_sh"></div></div>
+    <div class="preg-ph3" style="grid-template-columns:1fr 1fr" id="ed_ph">${ph('cover_url','Shop photo')}${ph('logo_url','Logo')}</div>
+    ${f('gstin','GSTIN','','maxlength="15" style="text-transform:uppercase"')}${f('fssai','FSSAI licence')}${f('trade_license','Trade licence')}
+    <p class="preg-err" id="ed_err" role="alert" hidden></p>
+    <button class="btn block" id="ed_go">Save changes</button>`, ()=>{
+    mountSpecialHours($('#ed_sh'), sh, { open:mins(b.open_min??540), close:mins(b.close_min??1290) });
+    const wirePh=()=>document.querySelectorAll('[data-edfile]').forEach(inp=>inp.onchange=async()=>{ const file=inp.files&&inp.files[0]; inp.value=''; if(!file) return; const k=inp.dataset.edfile;
+      try{ const out=await editImageFile(file,1000,{ aspect:k==='logo_url'?'1:1':'4:3', title:k==='logo_url'?'Logo':'Shop photo' }); if(out){ photos[k]=out; const lab=document.querySelector(`[data-ph="${k}"]`); lab.classList.add('has'); lab.querySelector('img,span,em')&&lab.querySelectorAll('img,span,em').forEach(x=>x.remove()); lab.insertAdjacentHTML('afterbegin',`<img src="${out}" alt=""/>`); } }catch(e){ toast('Could not read that image'); } });
+    wirePh();
+    const pin=$('#ed_pincode'); if(pin) pin.oninput=()=>{ pin.value=pin.value.replace(/\D/g,'').slice(0,6); };
+    $('#ed_go').onclick=async()=>{ const err=$('#ed_err'); err.hidden=true;
+      const body={}; ['name','subcategory','description','phone','whatsapp','contact_email','address','pincode','landmark','gstin','fssai','trade_license'].forEach(k=>{ const x=$('#ed_'+k); if(x) body[k]=x.value.trim(); });
+      if(!body.name){ err.textContent='Business name cannot be empty'; err.hidden=false; return; }
+      if(body.pincode&&!/^\d{6}$/.test(body.pincode)){ err.textContent='PIN code must be 6 digits'; err.hidden=false; return; }
+      const se=specialHoursError(sh); if(se){ err.textContent=se; err.hidden=false; return; }
+      body.open_min=toMin($('#ed_om').value); body.close_min=toMin($('#ed_cm').value); body.special_hours=sh;
+      if(photos.cover_url!==(b.cover_url||'')) body.cover_url=photos.cover_url; if(photos.logo_url!==(b.logo_url||'')) body.logo_url=photos.logo_url;
+      const btn=$('#ed_go'); btn.disabled=true; btn.textContent='Saving…';
+      try{ await api('/partner/businesses/'+b.id,{method:'PATCH',body}); closeSheet(); toast('Details updated'); routeRender(); }
+      catch(e){ btn.disabled=false; btn.textContent='Save changes'; err.textContent=e.message; err.hidden=false; } };
   });
 }
 /* lightweight inline-SVG bar chart (single teal series) */
@@ -2392,7 +2556,8 @@ SCREENS.p_dash = async (el) => {
   renderForecastEntry($('#fcEntry')); renderPartnerToday($('#todo'));
   const [d, an] = await Promise.all([api('/partner/overview'), api('/partner/analytics').catch(()=>null)]);
   { const bn=partnerAppBanner(d.businesses); if(bn){ const h=document.createElement('div'); h.className='px'; h.innerHTML=bn; const t=$('#todo'); if(t) t.parentNode.insertBefore(h,t);
-      const rb=h.querySelector('[data-resub]'); if(rb) rb.onclick=()=>openResubmit(d.businesses.find(x=>String(x.id)===rb.dataset.resub)); } }
+      const rb=h.querySelector('[data-resub]'); if(rb) rb.onclick=()=>openResubmit(d.businesses.find(x=>String(x.id)===rb.dataset.resub));
+      const eb=h.querySelector('[data-editbiz]'); if(eb) eb.onclick=()=>openEditDetails(Number(eb.dataset.editbiz)); } }
   const stat=(lab,val,emoji)=>`<div class="pt-kpi"><span>${gi(emoji)}</span><div><b>${val}</b><small>${lab}</small></div></div>`;
   $('#body').innerHTML = `
     <div class="pt-sh"><b>Your shop at a glance</b><small>All time</small></div>
@@ -2508,7 +2673,7 @@ function openAddProduct(biz){
   const render=()=>{ const sb=document.querySelector('#sheet .sh-body'); if(!sb) return; sb.innerHTML=body(); wire(); sb.scrollTop=0; };
   const wire=()=>{
     const cam=$('#pcam'), file=$('#pfile');
-    const take=async(inp)=>{ const f=inp.files[0]; if(!f) return; try{ toast('Processing photo…'); d.img=await readImageFile(f); buzz(); render(); }catch(e){ toast('Could not read that image'); } };
+    const take=async(inp)=>{ const f=inp.files[0]; if(!f) return; inp.value=''; try{ const out=await editImageFile(f,760,{aspect:'4:3',title:'Offer photo'}); if(out){ d.img=out; buzz(); render(); } }catch(e){ toast('Could not read that image'); } };
     if(cam){ cam.onchange=()=>take(cam); } if(file){ file.onchange=()=>take(file); }
     const ac=$('#apCam'); if(ac) ac.onclick=()=>cam.click();
     const ag=$('#apGal'); if(ag) ag.onclick=()=>file.click();
@@ -2591,7 +2756,7 @@ function openEditProduct(p){
     <button class="btn block" id="esave" style="margin-top:14px">Save changes</button>`, ()=>{
       const drop=$('#eDrop'), file=$('#efile'), wrap=$('#eWrap'), prev=$('#ePrev');
       drop.onclick=()=>file.click();
-      file.onchange=async()=>{ const f=file.files[0]; if(!f)return; try{ toast('Processing photo…'); uploaded=await readImageFile(f); prev.src=uploaded; wrap.hidden=false; drop.hidden=true; }catch(e){ toast('Could not read that image'); } };
+      file.onchange=async()=>{ const f=file.files[0]; if(!f)return; file.value=''; try{ const out=await editImageFile(f,760,{aspect:'1:1',title:'Product photo'}); if(out){ uploaded=out; prev.src=uploaded; wrap.hidden=false; drop.hidden=true; } }catch(e){ toast('Could not read that image'); } };
       $('#eClear').onclick=()=>{ uploaded=''; file.value=''; wrap.hidden=true; drop.hidden=false; };
       $('#eofferOn').onchange=(e)=>{ $('#eofferFields').hidden=!e.target.checked; };
       $('#esave').onclick=async()=>{ const name=$('#en').value.trim(), price=Number($('#ep').value); if(!name||!price)return toast('Name & price required');
@@ -2717,6 +2882,7 @@ SCREENS.p_profile = async (el) => {
         <button data-tabnav="p_offers"><span class="ic">${I.tag}</span> Offers & promotions <span class="chev">${I.chev}</span></button>
         <button data-tabnav="p_leads"><span class="ic">${gi('star')}</span> Leads <span class="chev">${I.chev}</span></button>
         <button data-tabnav="p_enquiries"><span class="ic">${GI.chat}</span> Enquiries <span class="chev">${I.chev}</span></button>
+        <button id="editbiz"><span class="ic">${I.store}</span> Edit business details <span class="chev">${I.chev}</span></button>
         <button data-tabnav="p_settings"><span class="ic">${gi('card')}</span> Payments & business settings <span class="chev">${I.chev}</span></button>
       </div>
       <div class="plist" style="margin-top:12px"><button data-tabnav="p_plans"><span class="ic">${I.chart}</span> Subscription plan <span class="rt" id="planlab">…</span></button></div>
@@ -2724,6 +2890,7 @@ SCREENS.p_profile = async (el) => {
   $('#out').onclick=async()=>{ const ok=await confirmDialog({title:'Log out?',message:'You will stop getting new-order alerts on this device until you log in again.',ok:'Log out',cancel:'Stay',danger:true,icon:I.logout}); if(!ok) return;
     token=null;me=null;localStorage.removeItem('ll_token');localStorage.removeItem('ll_user'); nav.partner=[{name:'p_login'}]; toast('Logged out'); routeRender(); };
   el.querySelectorAll('[data-tabnav]').forEach(b=>b.onclick=()=>setTab(b.dataset.tabnav));
+  $('#editbiz').onclick=()=>openEditDetails();
   api('/partner/overview').then(d=>{ const p=$('#planlab'); if(p&&d.plan) p.innerHTML=`${esc(d.plan.name)} ${I.chev}`; }).catch(()=>{});
 };
 
@@ -2749,12 +2916,18 @@ SCREENS.p_settings = async (el) => {
       <div class="field"><label>About</label><div class="input"><textarea id="desc" rows="2">${esc(b.description||'')}</textarea></div></div>
       <div class="row" style="gap:10px"><div class="field" style="flex:1"><label>Opens</label><div class="input"><input id="om" type="time" value="${mins(b.open_min||540)}"/></div></div>
         <div class="field" style="flex:1"><label>Closes</label><div class="input"><input id="cm" type="time" value="${mins(b.close_min||1290)}"/></div></div></div>
-      <button class="btn block" id="save" style="margin-top:14px">Save settings</button>`;
+      <div class="sec-lbl" style="margin-top:16px">Special days &amp; holidays</div><div id="shx"></div>
+      <button class="btn block" id="save" style="margin-top:14px">Save settings</button>
+      <button class="btn ghost block" id="edall" style="margin-top:8px">Edit all business details</button>`;
+    const sh=(()=>{ try{ const v=typeof b.special_hours==='string'?JSON.parse(b.special_hours||'[]'):b.special_hours; return Array.isArray(v)?v:[]; }catch(e){ return []; } })();
+    mountSpecialHours($('#shx'), sh, { open:mins(b.open_min||540), close:mins(b.close_min||1290) });
+    $('#edall').onclick=()=>openEditDetails(b.id);
     const toMin=(v)=>{ const [h,m]=(v||'0:0').split(':').map(Number); return h*60+(m||0); };
     el.querySelectorAll('.paychk input').forEach(c=>c.onchange=()=>{ $('#upiwrap').style.display = el.querySelector('.paychk input[value="upi"]').checked?'':'none'; });
     $('#save').onclick=async()=>{ const methods=[...el.querySelectorAll('.paychk input:checked')].map(c=>c.value); if(!methods.length){ return toast('Pick at least one payment method'); }
+      { const se=specialHoursError(sh); if(se) return toast(se); }
       try{ await api('/partner/businesses/'+b.id,{method:'PATCH',body:{ payment_methods:methods.join(','), upi_id:methods.includes('upi')?($('#upi').value.trim()||null):null,
-        phone:$('#ph').value.trim(), whatsapp:$('#wa').value.trim(), address:$('#addr').value.trim(), description:$('#desc').value.trim(), open_min:toMin($('#om').value), close_min:toMin($('#cm').value) }});
+        phone:$('#ph').value.trim(), whatsapp:$('#wa').value.trim(), address:$('#addr').value.trim(), description:$('#desc').value.trim(), open_min:toMin($('#om').value), close_min:toMin($('#cm').value), special_hours:sh }});
         toast('Settings saved'); }catch(e){ toast(e.message); } };
   };
   $('#l').innerHTML = `${biz.length>1?`<div class="field"><label>Business</label><div class="input"><select id="bizsel">${bizOpts}</select></div></div>`:''}<div id="form"></div>`;
