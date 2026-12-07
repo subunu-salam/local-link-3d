@@ -194,6 +194,7 @@ function migrate() {
   add('businesses', 'source', "TEXT DEFAULT 'admin'");
   add('businesses', 'review_note', 'TEXT');
   add('businesses', 'reviewed_at', 'TEXT');
+  add('businesses', 'special_hours', 'TEXT');
 }
 
 export function seed({ force = false, restore = false } = {}) {

@@ -47,12 +47,32 @@ function nowISTminutes() {
   const m = utc.getUTCHours() * 60 + utc.getUTCMinutes() + IST_OFFSET;
   return ((m % 1440) + 1440) % 1440;
 }
+function todayIST() { return new Date(Date.now() + IST_OFFSET * 60000).toISOString().slice(0, 10); }
+/* Special-day / holiday timings: [{date:'YYYY-MM-DD', label, closed, open:'HH:MM', close:'HH:MM'}] */
+const hm = (v) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(v || '')); return m && Number(m[1]) < 24 && Number(m[2]) < 60 ? Number(m[1]) * 60 + Number(m[2]) : null; };
+function cleanSpecialHours(v) {
+  let a = v; if (typeof a === 'string') { try { a = JSON.parse(a); } catch (e) { a = []; } }
+  if (!Array.isArray(a)) return [];
+  const seen = new Set(), out = [];
+  for (const x of a) {
+    const date = String((x && x.date) || ''); if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || seen.has(date)) continue;
+    const closed = !!(x.closed === true || x.closed === 'yes' || x.closed === 1);
+    const o = hm(x.open), c = hm(x.close); if (!closed && (o == null || c == null)) continue;
+    seen.add(date); out.push({ date, label: String(x.label || '').trim().slice(0, 60), closed, open: closed ? null : x.open, close: closed ? null : x.close });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date)).slice(0, 60);
+}
 function withOpen(b) {
   if (b == null) return b;
   const n = nowISTminutes();
-  const open = b.open_min <= b.close_min ? (n >= b.open_min && n < b.close_min) : (n >= b.open_min || n < b.close_min);
   const fmt = (mins) => { let h = Math.floor(mins / 60), mm = mins % 60; const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12; return `${h}:${String(mm).padStart(2,'0')} ${ap}`; };
-  return { ...b, is_open: open, hours_label: (b.open_min===0 && b.close_min>=1439) ? 'Open 24 hours' : (open ? `Open until ${fmt(b.close_min)}` : `Opens ${fmt(b.open_min)}`) };
+  let om = b.open_min, cm = b.close_min, special = null;
+  if (b.special_hours) { special = cleanSpecialHours(b.special_hours).find(x => x.date === todayIST()) || null; }
+  if (special && special.closed) return { ...b, is_open: false, special_today: special, hours_label: `Closed today${special.label ? ' · ' + special.label : ''}` };
+  if (special) { om = hm(special.open); cm = hm(special.close); }
+  const open = om <= cm ? (n >= om && n < cm) : (n >= om || n < cm);
+  const tag = special && special.label ? ` · ${special.label}` : (special ? ' · special hours' : '');
+  return { ...b, is_open: open, special_today: special, hours_label: ((om===0 && cm>=1439) ? 'Open 24 hours' : (open ? `Open until ${fmt(cm)}` : `Opens ${fmt(om)}`)) + tag };
 }
 const catName = db.prepare('SELECT id,name,slug,name_ml,icon,color1,color2,kind FROM categories');
 
@@ -195,10 +215,18 @@ async function postPincode(names, district){
   for(const raw of [...new Set(names.map(n=>String(n||'').replace(/\b(grama panchayat|panchayat|panchayath|municipality|corporation)\b/ig,'').trim()).filter(n=>n.length>2))].slice(0,4)){
     const k=raw.toLowerCase()+'|'+district; if(pinCache.has(k)){ if(pinCache.get(k)) return pinCache.get(k); continue; }
     let pin='';
-    try{ const r=await fetch('https://api.postalpincode.in/postoffice/'+encodeURIComponent(raw),{signal:AbortSignal.timeout(5000)}); const j=await r.json();
-      const offices=((j&&j[0]&&j[0].PostOffice)||[]).filter(o=>/kerala/i.test(o.State||'') && String(o.District||'').toLowerCase().slice(0,5)===district.toLowerCase().slice(0,5));
-      const best=offices.find(o=>String(o.Name||'').toLowerCase()===raw.toLowerCase()) || offices.find(o=>/head post office|sub post office/i.test(o.BranchType||'')) || offices[0];
-      pin=best?String(best.Pincode||''):''; }catch(e){}
+    // 1) India Post directory (its HTTPS certificate is sometimes broken, so plain HTTP is tried as well)
+    for(const base of ['https://api.postalpincode.in','http://api.postalpincode.in']){
+      try{ const r=await fetch(base+'/postoffice/'+encodeURIComponent(raw),{signal:AbortSignal.timeout(5000)}); const j=await r.json();
+        const offices=((j&&j[0]&&j[0].PostOffice)||[]).filter(o=>/kerala/i.test(o.State||'') && String(o.District||'').toLowerCase().slice(0,5)===district.toLowerCase().slice(0,5));
+        const best=offices.find(o=>String(o.Name||'').toLowerCase()===raw.toLowerCase()) || offices.find(o=>/head post office|sub post office/i.test(o.BranchType||'')) || offices[0];
+        pin=best?String(best.Pincode||''):''; if(/^\d{6}$/.test(pin)) break; }catch(e){}
+    }
+    // 2) OpenStreetMap place search as a fallback
+    if(!/^\d{6}$/.test(pin)){
+      try{ const r=await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&countrycodes=in&q=${encodeURIComponent(raw+', '+district+', Kerala')}`,{ headers:{ 'User-Agent':'LocalLink/1.0 (partner registration)' }, signal:AbortSignal.timeout(6000) });
+        const j=await r.json(); const hit=(Array.isArray(j)?j:[]).map(x=>String((x.address||{}).postcode||'').replace(/\D/g,'')).find(x=>/^6[7-9]\d{4}$/.test(x)); pin=hit||''; }catch(e){}
+    }
     pinCache.set(k,pin); if(/^\d{6}$/.test(pin)) return pin;
   }
   return '';
@@ -207,8 +235,9 @@ async function postPincode(names, district){
 app.get('/api/geo/pincode', async (req,res)=>{
   const district=KERALA_DISTRICTS.find(d=>d===req.query.district); const lb=localBody(req.query.local_body_id);
   if(!district) return res.status(400).json({ error:'Unknown district' });
-  const pincode=await postPincode([req.query.locality, lb&&lb.name].filter(Boolean), district);
-  res.json({ pincode });
+  let pincode='';
+  try{ pincode=await postPincode([req.query.locality, lb&&lb.name].filter(Boolean), district); }catch(e){}
+  res.json({ pincode, found: /^\d{6}$/.test(pincode) });
 });
 app.post('/api/partner/register', (req, res) => {
   const b = req.body || {}; const s = (v, n=200) => String(v ?? '').trim().slice(0, n);
@@ -221,6 +250,11 @@ app.post('/api/partner/register', (req, res) => {
   const yes=(v)=>v===true||v==='yes';
   const E=(error,step,field)=>res.status(400).json({ error, step, field });
   const nameOk=(v)=>/^[\p{L}][\p{L}\p{M} .'-]{1,79}$/u.test(v);
+  // Sub-category is optional and several can be chosen; stored as "A, B, C" (plus the list in reg_details)
+  const pickSubs=(valid, chosen, otherText, det)=>{ const list=(Array.isArray(chosen)?chosen:(chosen?[chosen]:[])).map(x=>String(x||'').trim());
+    const out=[...new Set(list.filter(x=>x!==OTHER&&valid.includes(x)))]; const ot=s(otherText,60);
+    if(list.includes(OTHER)&&ot){ out.push(ot); det.subcategory_other=ot; }
+    if(out.length) det.subcategories=out.slice(0,10); return out.slice(0,10).join(', ').slice(0,200); };
   // --- step 1: shop / provider details ---
   const biz=s(b.business_name,100), name=s(b.name,80), description=s(b.description,500);
   let cat, catLabel, subcategory, details={};
@@ -231,9 +265,7 @@ app.post('/api/partner/register', (req, res) => {
       details.category_other=catLabel; subcategory=s(b.subcategory_other,60)||catLabel; }
     else { const sc=SHOP_CATEGORIES.find(c=>c.name===b.shop_category); if(!sc) return E('Please choose a shop category.',1,'shop_category');
       catLabel=sc.name; home=sc.home;
-      if (b.shop_subcategory===OTHER) { subcategory=s(b.subcategory_other,60); if(!subcategory) return E('Please type your shop sub-category.',1,'subcategory_other'); details.subcategory_other=subcategory; }
-      else subcategory=sc.subs.includes(b.shop_subcategory)?b.shop_subcategory:''; }
-    if (!subcategory) return E('Please choose a shop sub-category.',1,'shop_subcategory');
+      subcategory=pickSubs(sc.subs, b.shop_subcategory, b.subcategory_other, details) || catLabel; }
     const own=SHOP_CATEGORIES.find(c=>c.name===catLabel);
     cat=(own && db.prepare('SELECT id,name,icon,color1,color2 FROM categories WHERE slug=?').get(own.slug))
       || db.prepare('SELECT id,name,icon,color1,color2 FROM categories WHERE slug=?').get(home) || db.prepare("SELECT id,name,icon,color1,color2 FROM categories WHERE kind='business' ORDER BY sort").get();
@@ -242,9 +274,7 @@ app.post('/api/partner/register', (req, res) => {
     if (b.service_category===OTHER) { catLabel=s(b.category_other,60); if(!catLabel) return E('Please type your service category.',1,'category_other'); details.category_other=catLabel;
       subcategory=s(b.subcategory_other,60)||catLabel; }
     else { const sc=SERVICE_CATEGORIES.find(c=>c.name===b.service_category); if(!sc) return E('Please choose a service category.',1,'service_category'); catLabel=sc.name;
-      if (b.service_subcategory===OTHER) { subcategory=s(b.subcategory_other,60); if(!subcategory) return E('Please type your service.',1,'subcategory_other'); details.subcategory_other=subcategory; }
-      else subcategory=sc.subs.includes(b.service_subcategory)?b.service_subcategory:''; }
-    if (!subcategory) return E('Please choose a service sub-category.',1,'service_subcategory');
+      subcategory=pickSubs(sc.subs, b.service_subcategory, b.subcategory_other, details) || catLabel; }
     cat = db.prepare("SELECT id,name,icon,color1,color2 FROM categories WHERE slug='services'").get() || db.prepare("SELECT id,name,icon,color1,color2 FROM categories WHERE kind='business' ORDER BY sort").get();
     details.service_category=catLabel;
   }
@@ -302,15 +332,15 @@ app.post('/api/partner/register', (req, res) => {
     const r = db.prepare(`INSERT INTO businesses(owner_id,name,slug,category_id,subcategory,area_id,description,phone,whatsapp,address,
         rating,review_count,price_level,emoji,color1,color2,open_min,close_min,verification_status,status,plan_id,featured,payment_methods,upi_id,
         contact_name,contact_email,pincode,landmark,gstin,fssai,trade_license,delivery_mode,delivery_radius_km,association,source,
-        partner_type,reg_details,cover_url,logo_url)
-      VALUES (?,?,?,?,?,?,?,?,?,?,0,0,2,?,?,?,?,?,'pending','pending',?,0,?,?,?,?,?,?,?,?,?,?,?,?,'self',?,?,?,?)`)
+        partner_type,reg_details,cover_url,logo_url,special_hours)
+      VALUES (?,?,?,?,?,?,?,?,?,?,0,0,2,?,?,?,?,?,'pending','pending',?,0,?,?,?,?,?,?,?,?,?,?,?,?,'self',?,?,?,?,?)`)
       .run(uid, bizName, slug, cat.id, subcategory, area_id, description||null,
         shopPhone, whatsapp, address||[locality, lb.name, district].filter(Boolean).join(', '),
         icon, cat.color1, cat.color2, toMin(b.open_time,540), toMin(b.close_time,1290), plan_id,
         (methods.length?methods:['cash']).join(','), methods.includes('upi') ? (s(b.upi_id,60)||null) : null,
         name, email||null, pincode||null, s(b.landmark,120)||null, gstin||null, s(b.fssai,20)||null, s(b.trade_license,40)||null,
         mode, mode==='pickup' ? null : (Number(b.delivery_radius_km)||3), s(b.association,120)||null,
-        ptype, JSON.stringify(details), cover || (ptype==='service' ? logo : null), logo);
+        ptype, JSON.stringify(details), cover || (ptype==='service' ? logo : null), logo, JSON.stringify(cleanSpecialHours(b.special_hours)));
     bid = Number(r.lastInsertRowid);
     db.prepare("INSERT INTO notifications(user_id,type,title,body) VALUES (?,?,?,?)").run(uid,'announcement','Under review',
       `Thanks for registering ${bizName}. Your application is under review — usually 24–48 hours. You can look around the app meanwhile; adding products unlocks once you're approved.`);
@@ -756,9 +786,19 @@ app.get('/api/partner/businesses', partnerOnly, (req, res) => {
 app.patch('/api/partner/businesses/:id', partnerOnly, (req, res) => {
   const id = Number(req.params.id);
   if (!ownerBusinessIds(req.user.id).includes(id)) return res.status(403).json({ error: 'Not your business' });
-  const allow = ['payment_methods','upi_id','phone','whatsapp','address','description','open_min','close_min','cover_url'];
+  const b = req.body || {};
+  const allow = ['payment_methods','upi_id','phone','whatsapp','address','description','open_min','close_min','cover_url',
+    'name','subcategory','pincode','landmark','gstin','fssai','trade_license','contact_email','logo_url'];
+  const bad = (error, field) => res.status(400).json({ error, field });
+  if ('name' in b && !String(b.name||'').trim()) return bad('Business name cannot be empty.','name');
+  if (b.pincode && !/^\d{6}$/.test(String(b.pincode).trim())) return bad('PIN code must be 6 digits.','pincode');
+  if (b.gstin && !/^[0-9A-Za-z]{15}$/.test(String(b.gstin).trim())) return bad('GSTIN should be 15 letters/numbers.','gstin');
+  if (b.contact_email && !/^\S+@\S+\.\S+$/.test(String(b.contact_email).trim())) return bad('Please enter a valid email address.','contact_email');
+  for (const k of ['cover_url','logo_url']) if (b[k] && !/^(https?:\/\/|data:image\/(jpeg|png|webp);base64,)/.test(String(b[k]))) return bad('That photo could not be saved.',k);
+  for (const k of ['open_min','close_min']) if (k in b && !(Number(b[k])>=0 && Number(b[k])<=1439)) return bad('Please enter a valid time.',k);
   const sets = [], vals = [];
-  for (const k of allow) if (k in (req.body||{})) { sets.push(`${k}=?`); vals.push(req.body[k] === '' ? null : req.body[k]); }
+  for (const k of allow) if (k in b) { let v = b[k]; if (typeof v === 'string') v = v.trim(); if (k==='gstin' && v) v = String(v).toUpperCase(); sets.push(`${k}=?`); vals.push(v === '' ? null : v); }
+  if ('special_hours' in b) { sets.push('special_hours=?'); vals.push(JSON.stringify(cleanSpecialHours(b.special_hours))); }
   if (!sets.length) return res.json({ ok: true });
   vals.push(id);
   db.prepare(`UPDATE businesses SET ${sets.join(',')} WHERE id=?`).run(...vals);
@@ -1069,8 +1109,11 @@ app.post('/api/admin/partner-applications/:id/decision', adminOnly, (req, res) =
 app.post('/api/partner/application/resubmit', partnerOnly, (req, res) => {
   const ids = ownerBusinessIds(req.user.id); const id = Number((req.body||{}).business_id) || ids[0];
   if (!ids.includes(id)) return res.status(403).json({ error:'Not your business' });
-  const b = req.body || {}; const allow = ['address','pincode','landmark','gstin','fssai','trade_license','description','phone','whatsapp'];
+  const b = req.body || {}; const allow = ['name','subcategory','address','pincode','landmark','gstin','fssai','trade_license','description','phone','whatsapp','contact_email'];
+  if (b.pincode && !/^\d{6}$/.test(String(b.pincode).trim())) return res.status(400).json({ error:'PIN code must be 6 digits.', field:'pincode' });
+  if ('name' in b && !String(b.name||'').trim()) return res.status(400).json({ error:'Business name cannot be empty.', field:'name' });
   const sets=[], vals=[]; for (const k of allow) if (k in b) { sets.push(`${k}=?`); vals.push(String(b[k]||'').trim()||null); }
+  if ('special_hours' in b) { sets.push('special_hours=?'); vals.push(JSON.stringify(cleanSpecialHours(b.special_hours))); }
   sets.push("status='pending'","verification_status='pending'","review_note=NULL"); vals.push(id);
   db.prepare(`UPDATE businesses SET ${sets.join(',')} WHERE id=?`).run(...vals);
   res.json({ ok:true });
@@ -1078,7 +1121,7 @@ app.post('/api/partner/application/resubmit', partnerOnly, (req, res) => {
 
 /* ---------------- admin: full CRUD ---------------- */
 const WRITABLE = {
-  businesses:['owner_id','name','slug','category_id','subcategory','area_id','description','phone','whatsapp','address','rating','review_count','price_level','emoji','color1','color2','cover_url','open_min','close_min','verification_status','status','plan_id','featured','contact_name','contact_email','pincode','landmark','gstin','fssai','trade_license','delivery_mode','delivery_radius_km','association','review_note'],
+  businesses:['owner_id','name','slug','category_id','subcategory','area_id','description','phone','whatsapp','address','rating','review_count','price_level','emoji','color1','color2','cover_url','open_min','close_min','verification_status','status','plan_id','featured','contact_name','contact_email','pincode','landmark','gstin','fssai','trade_license','delivery_mode','delivery_radius_km','association','review_note','special_hours'],
   news:['title','summary','body','category','emoji','color1','color2','area_id','status','published_at'],
   events:['title','description','venue','area_id','emoji','color1','color2','start_date','time_label','organizer','contact'],
   offers:['business_id','title','description','discount_label','color1','color2','start_date','end_date','status'],
