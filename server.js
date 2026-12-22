@@ -3,7 +3,8 @@ import express from 'express';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import { db, seed, PERSISTENT, freshDb, syncDb } from './src/db.js';
+import { db, seed, MONGO, PERSISTENT, freshDb, syncDb } from './src/db.js';
+import { storeMiddleware, storeHealth, photo, trackEvent, funnelRows } from './src/store.js';
 import { geminiKey, speak as speakText, transcribe, voiceModels } from './src/voice.js';
 import { login, signToken, publicUser, attachUser, requireAuth, requireRole } from './src/auth.js';
 import { ask } from './src/assistant.js';
@@ -15,6 +16,18 @@ import bcrypt from 'bcryptjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 app.use(express.json({ limit: '6mb' }));
+if (MONGO) {
+  app.get('/api/health', async (_req, res) => { const h = await storeHealth(); res.set('Cache-Control', 'no-store').status(h.ok ? 200 : 503).json(h); });
+  // photos are stored once each under a fingerprint of their content, so they can be cached forever
+  app.get('/api/photo/:id', async (req, res) => {
+    try {
+      const p = await photo(req.params.id);
+      if (!p) return res.status(404).end();
+      res.set({ 'Content-Type': p.mime, 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' }).end(p.data);
+    } catch (e) { res.status(503).end(); }
+  });
+  app.use('/api', storeMiddleware);
+}
 // keep this instance's database replica current, and push writes back before replying
 app.use('/api', (req, res, next) => {
   try { freshDb(); } catch (e) {}
@@ -794,7 +807,7 @@ app.patch('/api/partner/businesses/:id', partnerOnly, (req, res) => {
   if (b.pincode && !/^\d{6}$/.test(String(b.pincode).trim())) return bad('PIN code must be 6 digits.','pincode');
   if (b.gstin && !/^[0-9A-Za-z]{15}$/.test(String(b.gstin).trim())) return bad('GSTIN should be 15 letters/numbers.','gstin');
   if (b.contact_email && !/^\S+@\S+\.\S+$/.test(String(b.contact_email).trim())) return bad('Please enter a valid email address.','contact_email');
-  for (const k of ['cover_url','logo_url']) if (b[k] && !/^(https?:\/\/|data:image\/(jpeg|png|webp);base64,)/.test(String(b[k]))) return bad('That photo could not be saved.',k);
+  for (const k of ['cover_url','logo_url']) if (b[k] && !/^(https?:\/\/|\/api\/photo\/[0-9a-f]{64}$|data:image\/(jpeg|png|webp);base64,)/.test(String(b[k]))) return bad('That photo could not be saved.',k);
   for (const k of ['open_min','close_min']) if (k in b && !(Number(b[k])>=0 && Number(b[k])<=1439)) return bad('Please enter a valid time.',k);
   const sets = [], vals = [];
   for (const k of allow) if (k in b) { let v = b[k]; if (typeof v === 'string') v = v.trim(); if (k==='gstin' && v) v = String(v).toUpperCase(); sets.push(`${k}=?`); vals.push(v === '' ? null : v); }
@@ -831,7 +844,7 @@ app.get('/api/chat/:businessId', requireAuth, (req, res) => {
   const b = db.prepare('SELECT id, name, plan_id FROM businesses WHERE id=?').get(bid);
   if (!b) return res.status(404).json({ error: 'Business not found' });
   const msgs = db.prepare('SELECT * FROM chat_messages WHERE business_id=? AND user_id=? ORDER BY id').all(bid, req.user.id);
-  db.prepare("UPDATE chat_messages SET read_by_user=1 WHERE business_id=? AND user_id=? AND sender='partner'").run(bid, req.user.id);
+  db.prepare("UPDATE chat_messages SET read_by_user=1 WHERE business_id=? AND user_id=? AND sender='partner' AND read_by_user=0").run(bid, req.user.id);
   res.json({ business: { id: b.id, name: b.name }, chat_enabled: planFor(b.plan_id).chat, messages: msgs });
 });
 app.post('/api/chat/:businessId', requireAuth, (req, res) => {
@@ -859,7 +872,7 @@ app.get('/api/partner/chats/:userId', partnerOnly, (req, res) => {
   if (!ownerBusinessIds(req.user.id).includes(bid)) return res.status(403).json({ error: 'Not your business' });
   const uid = Number(req.params.userId);
   const msgs = db.prepare('SELECT * FROM chat_messages WHERE business_id=? AND user_id=? ORDER BY id').all(bid, uid);
-  db.prepare("UPDATE chat_messages SET read_by_partner=1 WHERE business_id=? AND user_id=? AND sender='user'").run(bid, uid);
+  db.prepare("UPDATE chat_messages SET read_by_partner=1 WHERE business_id=? AND user_id=? AND sender='user' AND read_by_partner=0").run(bid, uid);
   const u = db.prepare('SELECT name FROM users WHERE id=?').get(uid);
   res.json({ customer: u ? u.name : 'Customer', messages: msgs });
 });
@@ -941,15 +954,16 @@ app.get('/api/admin/overview', adminOnly, (_req, res) => {
 });
 /* ── UX funnel tracking (anonymous, a handful of event names) ── */
 const UX_EVENTS = new Set(['app_open','search','shop_view','add_to_cart','view_cart','checkout_start','order_placed','ask_used','ask_result_tap']);
-app.post('/api/track', (req, res) => {
+app.post('/api/track', async (req, res) => {
   const { name, session, meta } = req.body || {};
   if (!UX_EVENTS.has(name)) return res.status(400).json({ error: 'Unknown event' });
-  try { db.prepare('INSERT INTO ux_events(name,session,user_id,meta) VALUES (?,?,?,?)').run(name, String(session||'').slice(0,40), req.user ? req.user.id : null, meta ? JSON.stringify(meta).slice(0,300) : null); } catch (e) {}
+  const ev = [name, String(session||'').slice(0,40), req.user ? req.user.id : null, meta ? JSON.stringify(meta).slice(0,300) : null];
+  try { if (MONGO) await trackEvent(...ev); else db.prepare('INSERT INTO ux_events(name,session,user_id,meta) VALUES (?,?,?,?)').run(...ev); } catch (e) {}
   res.json({ ok: true });
 });
-app.get('/api/admin/funnel', adminOnly, (req, res) => {
+app.get('/api/admin/funnel', adminOnly, async (req, res) => {
   const days = Math.min(90, Number(req.query.days) || 30);
-  const rows = db.prepare(`SELECT name, COUNT(DISTINCT session) sessions, COUNT(*) events FROM ux_events WHERE created_at >= datetime('now', ?) GROUP BY name`).all(`-${days} days`);
+  const rows = MONGO ? await funnelRows(days).catch(() => []) : db.prepare(`SELECT name, COUNT(DISTINCT session) sessions, COUNT(*) events FROM ux_events WHERE created_at >= datetime('now', ?) GROUP BY name`).all(`-${days} days`);
   const by = Object.fromEntries(rows.map(r => [r.name, r]));
   const step = (k, label) => ({ key: k, label, sessions: by[k] ? by[k].sessions : 0 });
   res.json({ days,

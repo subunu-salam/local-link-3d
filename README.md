@@ -74,6 +74,9 @@ The login screen has one-tap buttons to fill each of these.
 3. Add env vars: `JWT_SECRET` (any long random string) and optionally `OPENAI_API_KEY`.
 4. Create Web Service.
 
+> **MongoDB Atlas (production):** set `MONGODB_URI` and all data is stored in MongoDB.
+> Setup, the one-time copy from Turso and rollback: [docs/MONGODB.md](docs/MONGODB.md).
+
 > **Note on data:** Render's free tier has an ephemeral filesystem, so by default
 > the SQLite database **re-seeds itself** on each cold start — ideal for a fresh
 > live demo. To make data **persist for free**, create a free
