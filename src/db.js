@@ -21,9 +21,12 @@ fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
 // ---------------------------------------------------------------------------
 const TURSO_URL = process.env.TURSO_DATABASE_URL || process.env.LIBSQL_URL;
 const TURSO_TOKEN = process.env.TURSO_AUTH_TOKEN || process.env.LIBSQL_AUTH_TOKEN;
-export const PERSISTENT = !!TURSO_URL;
+// MONGODB_URI set → MongoDB is the permanent store (src/store.js) and this database is only the
+// in-memory working copy it fills. Turso is then read once, to copy the existing data across.
+export const MONGO = !!process.env.MONGODB_URI;
+export const PERSISTENT = !!TURSO_URL && !MONGO;
 
-export const db = PERSISTENT
+export const db = MONGO ? new Database(':memory:') : PERSISTENT
   ? new Database(DB_FILE, { syncUrl: TURSO_URL, authToken: TURSO_TOKEN })
   : new Database(DB_FILE);
 
@@ -197,7 +200,10 @@ function migrate() {
   add('businesses', 'special_hours', 'TEXT');
 }
 
+export function initSchema() { schema(); migrate(); }
+
 export function seed({ force = false, restore = false } = {}) {
+  if (MONGO) return; // real data lives in MongoDB: never seed or repair on top of it
   schema();
   migrate();
   // Self-repair: an earlier seed over Turso stored demo rows without their values (bound as a single array).
