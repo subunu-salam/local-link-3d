@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Saved shop list · Local Link</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:520px;margin:40px auto;padding:0 20px;color:#12332f}h1{font-size:22px}button{background:#0B5A55;color:#fff;border:0;border-radius:12px;padding:14px 20px;font-size:16px;min-height:48px;cursor:pointer}li{margin:4px 0}small{color:#4d6663}</style></head>
+<body><h1>Shop list saved in this browser</h1><p id="msg"></p><button id="dl" hidden>Download the list</button><ul id="list"></ul>
+<p><small>Nothing is sent anywhere. The file stays on this device until you share it. It holds shop listings only, no logins.</small></p>
+<script>
+const out={}, shops=new Map();
+try{ for(const k of Object.keys(localStorage)){ const m=/^(?:ll_keep:|llc:)(\/(?:businesses|products|services|offers|bootstrap).*)$/.exec(k); if(!m) continue;
+  if(k.startsWith('llc:') && localStorage.getItem('ll_keep:'+m[1])!==null) continue;
+  let v; try{ v=JSON.parse(localStorage.getItem(k)); }catch(e){ continue; } out[m[1]]=v;
+  if(m[1].startsWith('/businesses')) (Array.isArray(v)?v:[v]).forEach(b=>{ if(b&&b.id&&b.name) shops.set(b.id,b); }); } }catch(e){}
+const self=[...shops.values()].filter(b=>b.source==='self');
+document.getElementById('msg').textContent = shops.size ? `Found ${shops.size} shops, including ${self.length} that registered themselves.` : 'No saved shop list in this browser. Try the browser or phone you used to open Local Link before it went down.';
+[...self,...[...shops.values()].filter(b=>b.source!=='self')].forEach(b=>{ const li=document.createElement('li'); li.textContent=b.name+(b.area_name?' · '+b.area_name:'')+(b.source==='self'?' (registered)':''); document.getElementById('list').append(li); });
+const dl=document.getElementById('dl'); dl.hidden=!shops.size;
+dl.onclick=()=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([JSON.stringify(out)],{type:'application/json'})); a.download='local-link-saved-shops.json'; a.click(); };
+</script></body></html>

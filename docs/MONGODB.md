@@ -13,7 +13,7 @@ MongoDB is the permanent store when `MONGODB_URI` is set. Without it, the app be
    - `"migration": {"state": "waiting"}`: Turso is still blocked or a copy is running. It retries by itself.
    - `"migration": {"state": "done"}`: every row was compared with Turso; the row count of each table is listed.
 
-Until the copy is verified, pages open but data requests answer "Local Link is being updated". Nothing can be saved in that time, so nothing can be lost between the two databases.
+Until the copy is verified the site is **view-only**: visitors can browse the original shops kept in the code (in memory only), with a notice, while sign-in, orders, registration and admin are paused. Nothing is saved in that time, so nothing can be lost or mixed up. The app asks Turso again every two minutes and switches to the real data by itself.
 
 ## What is guaranteed
 

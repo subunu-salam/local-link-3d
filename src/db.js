@@ -201,9 +201,19 @@ function migrate() {
 }
 
 export function initSchema() { schema(); migrate(); }
+// Until the real data has been copied into MongoDB, visitors can browse the original catalogue from
+// this file. It exists only in this instance's memory and is wiped the moment the real data loads.
+let _viewOnly = false;
+export function loadViewOnlyCatalogue() {
+  _viewOnly = true;
+  try {
+    seed({ force: true });
+    for (const t of ['users', 'orders', 'enquiries', 'notifications', 'saved_items', 'chat_messages', 'leads', 'lead_claims']) db.exec(`DELETE FROM ${t}`);
+  } finally { _viewOnly = false; }
+}
 
 export function seed({ force = false, restore = false } = {}) {
-  if (MONGO) return; // real data lives in MongoDB: never seed or repair on top of it
+  if (MONGO && !_viewOnly) return; // real data lives in MongoDB: never seed or repair on top of it
   schema();
   migrate();
   // Self-repair: an earlier seed over Turso stored demo rows without their values (bound as a single array).

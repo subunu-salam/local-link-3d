@@ -25,7 +25,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import Database from 'libsql';
-import { db, MONGO, initSchema } from './db.js';
+import { db, MONGO, initSchema, loadViewOnlyCatalogue } from './db.js';
 
 const LOCK_MS = 8000;                  // a crashed instance frees the lock after this long
 const LOCK_WAIT_MS = 12000;            // how long a write queues before giving up
@@ -235,9 +235,26 @@ function unavailable(res, e) {
     : 'We could not reach our database. Nothing was saved. Please try again.';
   return { status: 503, body: JSON.stringify({ error: text }) };
 }
+// View-only mode: the copy from Turso is still waiting. Public catalogue pages work from the original
+// shops in the code; everything personal or that would save something is paused. localSeq stays -1,
+// so commit() can never run on this data, and hydrate() replaces all of it with the real rows.
+const VIEW_OK = /^\/(bootstrap|categories|businesses(\/\d+)?|products(\/\d+)?|services|workers|drivers|offers|news(\/\d+)?|events|local-info|subscription-plans|search|settings|places(\/[^/]+)?|place-photo|ai-status|voice-check|geo\/[a-z-]+)\/?$/;
+const VIEW_POST_OK = new Set(['/ask', '/tts', '/stt', '/live']);
+let _viewLoaded = false;
+function viewOnly(req, res, next) {
+  res.set({ 'X-Local-Link-Mode': 'view-only', 'Cache-Control': 'no-store' });
+  if (req.method === 'POST' && req.path === '/track') return res.json({ ok: true });
+  if (!(req.method === 'GET' && VIEW_OK.test(req.path)) && !(req.method === 'POST' && VIEW_POST_OK.has(req.path)))
+    return res.status(503).set('Retry-After', '3600').json({ error: 'Sign-in, orders and registration are paused while we update Local Link. They will be back soon.', view_only: true });
+  if (!_viewLoaded) { loadViewOnlyCatalogue(); _viewLoaded = true; }
+  next();
+}
 export async function storeMiddleware(req, res, next) {
   const fail = (e) => { const u = unavailable(res, e); res.set('Retry-After', '30'); res.status(u.status).type('json').send(u.body); };
-  try { await refresh(); } catch (e) { return fail(e); }
+  try { await refresh(); } catch (e) {
+    if (e.code !== 'SETUP' || localSeq >= 0) return fail(e);
+    try { return viewOnly(req, res, next); } catch (e2) { return fail(e2); }
+  }
   if (!writes(req)) return next();
   const free = await localTurn();
   let held;
@@ -285,11 +302,14 @@ export async function funnelRows(days) {
 }
 
 /* ---------------- first start: copy everything from Turso, then prove it ---------------- */
+const RETRY_MS = Number(process.env.COPY_RETRY_MS || 120000); // ask Turso at most this often, across all instances
 let _lastTry = 0, _lastError = null;
 async function setup(m) {
-  if (_lastError && Date.now() - _lastTry < 20000) throw _lastError;
+  if (_lastError && Date.now() - _lastTry < RETRY_MS / 4) throw _lastError;
+  const last = await m.collection('_meta').findOne({ _id: 'migration' });
+  if (last && last.state === 'waiting' && Date.now() - last.at.getTime() < RETRY_MS) throw new StoreError('waiting for Turso', 'SETUP');
   let held;
-  try { held = await lock(m, 1000); } catch (e) { throw e.code === 'BUSY' ? new StoreError('copy already running', 'SETUP') : e; }
+  try { held = await lock(m, 0); } catch (e) { throw e.code === 'BUSY' ? new StoreError('copy already running', 'SETUP') : e; }
   try {
     const st = await m.collection('_meta').findOne({ _id: 'state' });
     if (st && st.ready) return;
@@ -308,8 +328,9 @@ function openSource() {
   if (!url) throw new Error('TURSO_DATABASE_URL is not set, so there is nothing to copy from');
   if (url.startsWith('file:')) return { src: new Database(url.slice(5), { readonly: true }), done: () => {} }; // tests / a local export
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'll-copy-'));
-  const src = new Database(path.join(dir, 'turso.db'), { syncUrl: url, authToken });
-  src.sync();
+  let src;
+  try { src = new Database(path.join(dir, 'turso.db'), { syncUrl: url, authToken }); src.sync(); }
+  catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw e; }
   return { src, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 const bytes = (v) => v instanceof Binary ? Buffer.from(v.buffer) : v instanceof ArrayBuffer ? Buffer.from(new Uint8Array(v)) : ArrayBuffer.isView(v) ? Buffer.from(v.buffer, v.byteOffset, v.byteLength) : null;
