@@ -11,7 +11,7 @@ const FILE = path.join(dir, 'source.db'), procs = [];
 let pass = 0; const ok = (name, c, extra = '') => { assert(c, name + ' ' + extra); pass++; console.log('  ✓', name); };
 const cli = new MongoClient(URI); await cli.connect(); const M = cli.db(DB);
 const start = async (port, env = {}) => {
-  const e = { ...process.env, PORT: port, JWT_SECRET: 'test', MONGODB_URI: URI, MONGODB_DB: DB, TURSO_DATABASE_URL: 'file:' + FILE, GOOGLE_API_KEY: '', ...env };
+  const e = { ...process.env, PORT: port, JWT_SECRET: 'test', MONGODB_URI: URI, MONGODB_DB: DB, TURSO_DATABASE_URL: 'file:' + FILE, GOOGLE_API_KEY: '', COPY_RETRY_MS: '1000', ...env };
   const p = spawn('node', ['server.js'], { cwd: ROOT, env: e }); procs.push(p); p.log = '';
   p.stdout.on('data', d => p.log += d); p.stderr.on('data', d => p.log += d);
   for (let i = 0; i < 80; i++) { if (/running on/.test(p.log)) return p; await new Promise(r => setTimeout(r, 100)); }
@@ -35,12 +35,16 @@ try {
   src.exec("CREATE TABLE old_extra(a TEXT, b REAL, c BLOB); INSERT INTO old_extra VALUES('x',1.5,x'00ff10'),('y',NULL,NULL); DELETE FROM products WHERE id=3; ALTER TABLE users ADD COLUMN added_later TEXT; UPDATE users SET added_later='keep me' WHERE id=2;");
   const T = src.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all().map(r => r.name);
 
-  console.log('no data is invented while the source is unavailable');
+  console.log('view-only while the source is unavailable');
   let a = await start(4101, { TURSO_DATABASE_URL: 'file:' + dir + '/missing.db' });
-  let r = await call(4101, 'GET', '/api/bootstrap'); ok('API answers 503', r.status === 503);
+let r = await call(4101, 'GET', '/api/businesses'); ok('original shops can be browsed', r.status === 200 && r.body.length === 29);
+  for (const u of ['/api/bootstrap', '/api/businesses/1', '/api/products?deal=1', '/api/search?q=biri', '/api/settings']) assert.equal((await call(4101, 'GET', u)).status, 200, u);
+  for (const [m, u, b] of [['POST', '/api/auth/login', { identifier: 'admin@locallink.app', password: 'password' }], ['POST', '/api/auth/register', { name: 'x' }], ['POST', '/api/partner/register', {}], ['POST', '/api/orders', {}], ['GET', '/api/admin/overview'], ['GET', '/api/orders'], ['DELETE', '/api/admin/news/1']])
+    assert.equal((await call(4101, m, u, b)).status, 503, u);
+  ok('sign-in, orders, registration and admin are paused', true);
   r = await fetch('http://127.0.0.1:4101/'); ok('app page still opens', r.status === 200 && (await r.text()).includes('<html'));
   ok('health reports waiting', (await call(4101, 'GET', '/api/health')).body.migration.state === 'waiting');
-  ok('nothing was seeded', await M.collection('businesses').countDocuments() === 0);
+  ok('nothing was written to MongoDB', await M.collection('businesses').countDocuments() === 0 && await M.collection('users').countDocuments() === 0);
   a.kill();
 
   console.log('copy, with two servers starting together');

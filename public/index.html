@@ -32,6 +32,11 @@
     window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
   }
 </script>
+<script>
+/* Keep the shop list this browser saved earlier (before the Dec 2026 database move), so nothing overwrites it. See /saved-copy.html */
+try{ Object.keys(localStorage).filter(k=>/^llc:\/(businesses|products|services|offers|bootstrap)/.test(k)).forEach(k=>{ const n='ll_keep:'+k.slice(4); if(localStorage.getItem(n)!==null) return;
+  const v=localStorage.getItem(k); try{ localStorage.setItem(n,v); }catch(e){ localStorage.removeItem(k); try{ localStorage.setItem(n,v); }catch(e2){ localStorage.setItem(k,v); } } }); }catch(e){}
+</script>
 <script src="/app.js"></script>
 <script src="/vbfx.js"></script>
 </body>

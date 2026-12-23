@@ -268,6 +268,13 @@ function specialHoursError(list){ const seen=new Set(); for(const x of list||[])
   if(!x.closed&&(!x.open||!x.close)) return 'Add opening and closing times for each special day, or mark it closed'; } return ''; }
 function toast(msg){ const t = h(`<div class="toast">${esc(msg)}</div>`); $('#toast-host').appendChild(t); setTimeout(()=>{ t.style.opacity='0'; t.style.transition='.3s'; setTimeout(()=>t.remove(),300); }, 2200); }
 
+function showViewOnlyNote(){
+  if(showViewOnlyNote.done) return; showViewOnlyNote.done=1;
+  const n=document.createElement('div'); n.setAttribute('role','status');
+  n.style.cssText='position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:9999;max-width:420px;margin:0 auto;background:#0B5A55;color:#fff;border-radius:14px;padding:12px 8px 12px 14px;font-size:13px;line-height:1.4;display:flex;gap:8px;align-items:center;box-shadow:0 8px 24px rgba(0,0,0,.25)';
+  n.innerHTML='<span style="flex:1">We are updating Local Link. You can browse some shops now. Sign-in, orders and registration will be back soon.</span><button aria-label="Close" style="background:none;border:0;color:#fff;font-size:20px;min-width:44px;min-height:44px;cursor:pointer">×</button>';
+  n.querySelector('button').onclick=()=>n.remove(); document.body.appendChild(n);
+}
 async function api(pathname, opts={}) {
   const headers = { 'Content-Type':'application/json', ...(opts.headers||{}) };
   if (token) headers.Authorization = 'Bearer ' + token;
@@ -280,7 +287,10 @@ async function api(pathname, opts={}) {
     const c = isGet && safeParse(localStorage.getItem(ck)); if(c){ if(!api._offlineToast){ api._offlineToast=1; toast('You\'re offline — showing saved results'); setTimeout(()=>api._offlineToast=0,8000); } return c; } throw new Error('You\'re offline. Check your connection and try again.'); }
   if(tmo) clearTimeout(tmo);
   const data = await res.json().catch(()=>({}));
-  if(res.ok && isGet && /^\/(bootstrap|offers|businesses|products|services|news|events|places|categories)/.test(pathname)){ try{ localStorage.setItem(ck, JSON.stringify(data)); }catch(e){} }
+  const viewOnly = res.headers.get('X-Local-Link-Mode')==='view-only';
+  if(viewOnly) showViewOnlyNote();
+  // a limited catalogue must not replace the full list this phone saved earlier
+  if(res.ok && isGet && !viewOnly && /^\/(bootstrap|offers|businesses|products|services|news|events|places|categories)/.test(pathname)){ try{ localStorage.setItem(ck, JSON.stringify(data)); }catch(e){} }
   // a saved login that the server no longer recognises (expired, or the account was removed):
   // sign out cleanly and show the sign-in screen instead of a "Login required" error page
   if (res.status===401 && token && !/^\/auth\//.test(pathname)) {
