@@ -18,6 +18,8 @@
 // First start: rows are copied from Turso (TURSO_DATABASE_URL + TURSO_AUTH_TOKEN), read
 // back and compared one by one. The app opens only if every row matches. Turso is only
 // ever read. See docs/MONGODB.md.
+// By default the app does not wait for Turso: it starts on MongoDB with the original catalogue.
+// (COPY_FROM_TURSO=1 brings back the wait-and-copy start described above.) New records get ids from ID_FLOOR up, so old Turso rows can be added later.
 // ---------------------------------------------------------------------------
 import { MongoClient, Binary } from 'mongodb';
 import crypto from 'crypto';
@@ -26,10 +28,12 @@ import os from 'os';
 import path from 'path';
 import Database from 'libsql';
 import { db, MONGO, initSchema, loadViewOnlyCatalogue } from './db.js';
+import { ADMIN_EMAIL, FROM_TURSO } from './auth.js';
 
 const LOCK_MS = 8000;                  // a crashed instance frees the lock after this long
 const LOCK_WAIT_MS = 12000;            // how long a write queues before giving up
 const KEEP_CHANGES_S = 7 * 24 * 3600;  // change log kept for running instances to catch up from
+const ID_FLOOR = 1000000;              // fresh start: new ids begin after this, clear of every id in Turso
 const NATIVE = new Set(['ux_events']); // append-only analytics: goes straight to MongoDB
 const PHOTO = /data:image\/(jpeg|png|webp|gif);base64,([A-Za-z0-9+/]+={0,2})/g;
 const PHOTO_REF = /\/api\/photo\/([0-9a-f]{64})/g;
@@ -93,14 +97,19 @@ function putRow(table, doc) {
 }
 const delRow = (table, key) => db.prepare(`DELETE FROM ${qi(table)} WHERE ${qi(TABLES[table].pk)}=?`).run(key);
 
-async function hydrate(m, seq) {
+async function hydrate(m, state) {
   const all = {};
   await Promise.all(Object.keys(TABLES).map(async t => { all[t] = await m.collection(t).find().sort({ _id: 1 }).toArray(); }));
   db.transaction(() => { // synchronous, so no request can see a half-loaded copy
     for (const t of Object.keys(TABLES)) { db.exec(`DELETE FROM ${qi(t)}`); for (const d of all[t]) putRow(t, d); }
+    if (state.idFloor) for (const t of Object.keys(TABLES)) if (TABLES[t].pk === 'id') {
+      const max = db.prepare(`SELECT MAX(id) n FROM ${qi(t)}`).get().n || 0;
+      db.prepare('DELETE FROM sqlite_sequence WHERE name=?').run(t);
+      db.prepare('INSERT INTO sqlite_sequence(name,seq) VALUES (?,?)').run(t, Math.max(state.idFloor, max));
+    }
     db.exec('DELETE FROM _ll_dirty');
   })();
-  localSeq = seq;
+  localSeq = state.seq;
 }
 
 /* ---------------- pull changes made by other instances ---------------- */
@@ -110,10 +119,10 @@ async function pull() {
   if (!state || !state.ready) { await setup(m); state = await m.collection('_meta').findOne({ _id: 'state' }); }
   for (let i = 0; i < 5; i++) {
     if (localSeq === state.seq) return;
-    if (localSeq < 0 || localSeq > state.seq) await hydrate(m, state.seq);
+    if (localSeq < 0 || localSeq > state.seq) await hydrate(m, state);
     else {
       const log = await m.collection('_changes').find({ _id: { $gt: localSeq, $lte: state.seq } }).sort({ _id: 1 }).toArray();
-      if (log.length !== state.seq - localSeq) await hydrate(m, state.seq); // slept too long: reload
+      if (log.length !== state.seq - localSeq) await hydrate(m, state); // slept too long: reload
       else {
         const keys = {};
         for (const c of log) for (const [t, k] of c.rows) (keys[t] ??= new Set()).add(k);
@@ -305,6 +314,7 @@ export async function funnelRows(days) {
 const RETRY_MS = Number(process.env.COPY_RETRY_MS || 120000); // ask Turso at most this often, across all instances
 let _lastTry = 0, _lastError = null;
 async function setup(m) {
+  if (!FROM_TURSO) return freshSetup(m);
   if (_lastError && Date.now() - _lastTry < RETRY_MS / 4) throw _lastError;
   const last = await m.collection('_meta').findOne({ _id: 'migration' });
   if (last && last.state === 'waiting' && Date.now() - last.at.getTime() < RETRY_MS) throw new StoreError('waiting for Turso', 'SETUP');
@@ -321,6 +331,39 @@ async function setup(m) {
     _lastError = err;
     await m.collection('_meta').updateOne({ _id: 'migration' }, { $set: { state: 'waiting', at: new Date(), error: String(e.message).slice(0, 300) } }, { upsert: true }).catch(() => {});
     throw err;
+  } finally { await held.release(); }
+}
+/* ---------------- fresh start: open on MongoDB without waiting for Turso ---------------- */
+async function freshSetup(m) {
+  let held;
+  try { held = await lock(m, LOCK_WAIT_MS); } catch (e) { throw e.code === 'BUSY' ? new StoreError('start already running', 'SETUP') : e; }
+  try {
+    const st = await m.collection('_meta').findOne({ _id: 'state' });
+    if (st && st.ready) return; // another instance finished it
+    // Original shops from the code. No demo logins, orders, chats or leads; the shops have no owner until
+    // an admin links one. The only account is the administrator, who chooses a password on /admin-setup.html.
+    loadViewOnlyCatalogue();
+    const rows = {};
+    for (const t of Object.keys(TABLES)) rows[t] = db.prepare(`SELECT * FROM ${qi(t)}`).all().map(({ _metadata, ...r }) => ({ _id: r[TABLES[t].pk], ...r }));
+    for (const b of rows.businesses) b.owner_id = null;
+    for (const r of rows.reviews) r.user_id = null;
+    const id = ID_FLOOR + 1; // not 1: a sign-in saved from the old site must never open this account
+    rows.users = [{ _id: id, id, name: 'Local Link Admin', phone: null, email: ADMIN_EMAIL, password_hash: '', role: 'super_admin',
+      avatar_color: '#0B5A55', lang: 'en', area_id: null, created_at: sqlTime() }];
+    await m.collection('_changes').createIndex({ at: 1 }, { expireAfterSeconds: KEEP_CHANGES_S });
+    await m.collection('ux_events').createIndex({ created_at: 1 });
+    for (const t of Object.keys(rows)) if (!rows[t].length) await m.createCollection(t).catch(e => { if (e.code !== 48) throw e; });
+    // one transaction: either the whole starting point is saved, or nothing is
+    await fenced(m, held.owner, async (session) => {
+      for (const t of Object.keys(rows)) {
+        await m.collection(t).deleteMany({}, { session }); // only leftovers of an unfinished Turso copy
+        if (rows[t].length) await m.collection(t).insertMany(rows[t], { session });
+      }
+      await m.collection('_meta').replaceOne({ _id: 'ux_events_id' }, { n: ID_FLOOR }, { upsert: true, session });
+      await m.collection('_meta').replaceOne({ _id: 'migration' }, { state: 'fresh', at: new Date(), old_data: 'not copied from Turso yet' }, { upsert: true, session });
+      await m.collection('_meta').replaceOne({ _id: 'state' }, { ready: true, seq: 0, idFloor: ID_FLOOR }, { upsert: true, session });
+    });
+    console.log('✅ Started on MongoDB with the original catalogue');
   } finally { await held.release(); }
 }
 function openSource() {

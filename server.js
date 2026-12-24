@@ -6,7 +6,7 @@ import { fileURLToPath } from 'url';
 import { db, seed, MONGO, PERSISTENT, freshDb, syncDb } from './src/db.js';
 import { storeMiddleware, storeHealth, photo, trackEvent, funnelRows } from './src/store.js';
 import { geminiKey, speak as speakText, transcribe, voiceModels } from './src/voice.js';
-import { login, signToken, publicUser, attachUser, requireAuth, requireRole } from './src/auth.js';
+import { login, signToken, publicUser, attachUser, requireAuth, requireRole, adminSetup } from './src/auth.js';
 import { ask } from './src/assistant.js';
 import { liveSession } from './src/live.js';
 import { demandBoard, productReport } from './src/forecast.js';
@@ -95,6 +95,10 @@ app.post('/api/auth/login', (req, res) => {
   const user = login(identifier, password);
   if (!user) return res.status(401).json({ error: 'Invalid email/phone or password.' });
   res.json({ token: signToken(user), user: publicUser(user) });
+});
+app.post('/api/auth/admin-setup', (req, res) => {
+  const r = adminSetup((req.body || {}).code, (req.body || {}).password);
+  res.status(r.status).json(r.error ? { error: r.error } : { ok: true, email: r.email });
 });
 app.post('/api/auth/register', (req, res) => {
   let { name, email, phone, password } = req.body || {};

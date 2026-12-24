@@ -53,7 +53,9 @@ try { db.pragma('foreign_keys = ON'); } catch (e) {}
 if (PERSISTENT) console.log('🌐 Persistent storage enabled (Turso/libSQL embedded replica).');
 
 function schema() {
-  db.exec(`
+  // MongoDB mode: AUTOINCREMENT lets src/store.js choose where new ids start (see idFloor there).
+  const ids = (sql) => MONGO ? sql.replace(/\bid INTEGER PRIMARY KEY\b/g, 'id INTEGER PRIMARY KEY AUTOINCREMENT') : sql;
+  db.exec(ids(`
   CREATE TABLE IF NOT EXISTS users(
     id INTEGER PRIMARY KEY, name TEXT, phone TEXT UNIQUE, email TEXT UNIQUE,
     password_hash TEXT, role TEXT NOT NULL DEFAULT 'customer', avatar_color TEXT DEFAULT '#0D9488',
@@ -161,7 +163,7 @@ function schema() {
   CREATE INDEX IF NOT EXISTS idx_biz_area ON businesses(area_id);
   CREATE INDEX IF NOT EXISTS idx_prod_biz ON products(business_id);
   CREATE INDEX IF NOT EXISTS idx_off_biz ON offers(business_id);
-  `);
+  `));
 }
 
 // Add columns to existing databases without wiping data (idempotent).
