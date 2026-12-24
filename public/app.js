@@ -566,7 +566,8 @@ function renderShell(){
 function cycleTheme(){ state.theme = state.theme==='system'?'light':state.theme==='light'?'dark':'system'; localStorage.setItem('ll_theme',state.theme); applyTheme(); const b=document.querySelector('[data-mini-theme]'); toast('Theme: '+state.theme); }
 function toggleCustTheme(){ state.custTheme = state.custTheme==='dark'?'light':'dark'; localStorage.setItem('ll_ctheme', state.custTheme); document.body.classList.toggle('cdark', state.custTheme==='dark'); toast(state.custTheme==='dark'?'Dark mode on':'Light mode on'); }
 
-function openView(view){
+async function openView(view){
+  if(view!=='admin' && !(ref.categories||[]).length){ try{ await refReady; }catch(e){} if(!(ref.categories||[]).length){ try{ await loadRef(); }catch(e){ return toast(e.message); } } }
   state.view = view;
   const path = view==='partner'?'/partner':view==='admin'?'/admin':view==='launcher'?'/apps':'/';
   try{ history.pushState({view}, '', path); }catch(e){}
@@ -3007,6 +3008,13 @@ function renderAdmin(body){
   if(!token || (me && me.role!=='admin' && me.role!=='super_admin')){
     return renderAdminLogin(body);
   }
+  // already open: move to the chosen screen instead of rebuilding the whole console
+  if(body.querySelector('#adbody') && body._adFor===token){
+    body.querySelectorAll('.side a[data-r]').forEach(a=>a.classList.toggle('on',a.dataset.r===adminRoute));
+    body.querySelector('.side').classList.remove('show');
+    return renderAdminRoute();
+  }
+  if(body._adFor!==token){ adCache.clear(); adminOptions=null; } body._adFor=token; adShown='';
   const groups = [
     ['Overview', [['dashboard','Dashboard',I.chart]]],
     ['Marketplace', [['partner_apps','Partner registrations',I.users],['businesses','Businesses',I.store],['products','Products',I.bag],['services','Services',I.tag],['offers','Offers',I.tag],['workers','Workers',GI.helmet],['drivers','Drivers',GI.car],['reviews','Reviews',I.star]]],
@@ -3045,12 +3053,33 @@ function renderAdmin(body){
       dd.querySelectorAll('[data-go]').forEach(x=>x.onclick=()=>{ dd.hidden=true; sin.value=''; if(x.dataset.go==='biz'){ adminRoute='businesses'; adminBiz=Number(x.dataset.id); } else { adminRoute=x.dataset.go; adminBiz=null; } renderAdmin(body); });
     }catch(e){} },220); };
     sin.onkeydown=e=>{ if(e.key==='Escape'){ dd.hidden=true; sin.blur(); } };
-    document.addEventListener('click',e=>{ if(!sbar.contains(e.target)) dd.hidden=true; });
+    document.addEventListener('click',function h(e){ if(!sbar.isConnected) return document.removeEventListener('click',h); if(!sbar.contains(e.target)) dd.hidden=true; });
   }
   body.querySelectorAll('.side a[data-r]').forEach(a=>a.onclick=()=>{ adminRoute=a.dataset.r; adminBiz=null; renderAdmin(body); });
-  $('#a-out').onclick=()=>{ token=null;me=null;localStorage.removeItem('ll_token');localStorage.removeItem('ll_user'); openView('customer'); };
+  $('#a-out').onclick=()=>{ token=null;me=null; adCache.clear(); adminOptions=null;localStorage.removeItem('ll_token');localStorage.removeItem('ll_user'); openView('customer'); };
   renderAdminRoute();
 }
+
+/* Admin data. A screen opened before shows at once from memory and is then checked with the server;
+   after a change, the current screen stays visible until the new data arrives. */
+const adCache=new Map(); const AD_STALE={ stale:true }; let adShown='', adSeq=0;
+async function adGet(path, el){
+  const n=el._n, saved=el._nav && adCache.get(path);
+  const get=async()=>{ const who=token, d=await api(path); if(who===token) adCache.set(path, JSON.stringify(d)); return d; };
+  if(saved){
+    get().then(d=>{ if(el._n===n && JSON.stringify(d)!==saved) adRefresh(); }).catch(()=>{});
+    return JSON.parse(saved);
+  }
+  const d=await get();
+  if(el._n!==n || !el.isConnected) throw AD_STALE; // the admin has moved to another screen meanwhile
+  return d;
+}
+// someone is typing, selecting or has a form open: do not redraw under them
+function adBusy(){ const el=$('#adbody'), a=document.activeElement;
+  return !el || ['settings','notifications','locations'].includes(adminRoute) || !!document.querySelector('#adminform, #sheet, .pa-drawer, .modal-bg') || !!el.querySelector('#apq input:checked')
+    || (el.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)); }
+let adPending=false;
+function adRefresh(){ if(adBusy()){ adPending=true; return; } adPending=false; renderAdminRoute(); }
 
 async function renderAdminRoute(){
   const el = $('#adbody'); const title=$('#adtitle');
@@ -3058,23 +3087,27 @@ async function renderAdminRoute(){
   const nice = NICE[adminRoute] || (adminRoute.charAt(0).toUpperCase()+adminRoute.slice(1));
   if(title) title.textContent = nice;
   if(!el) return;
-  el.innerHTML = `<div class="stat-grid">${Array(4).fill('<div class="sk" style="height:96px"></div>').join('')}</div>`;
+  const key=adminRoute+'|'+(adminBiz||''), nav=key!==adShown; adShown=key;
+  const n=el._n=++adSeq; el._nav=nav; el.classList.toggle('still',!nav);
+  if(nav){ el.scrollTop=0; el.innerHTML = `<div class="stat-grid">${Array(4).fill('<div class="sk" style="height:96px"></div>').join('')}</div>`; }
+  const wide=()=>[...el.querySelectorAll('[style*="overflow-x"]')], left=nav?[]:wide().map(x=>x.scrollLeft);
   try{
-    if(adminRoute==='businesses' && adminBiz){ if(title) title.textContent='Business'; return renderAdminBusinessDetail(el, adminBiz); }
-    if(adminRoute==='dashboard') return renderAdminDashboard(el);
-    if(adminRoute==='partner_apps') return renderAdminPartnerApps(el);
-    if(adminRoute==='locations') return renderAdminLocations(el);
-    if(adminRoute==='notifications') return renderAdminNotifications(el);
-    if(adminRoute==='settings') return renderAdminSettings(el);
-    if(['businesses','users','categories','products','services','reviews','orders','news','events','offers','workers','drivers','local_info','subscription_plans','leads','advertisements'].includes(adminRoute)) return renderAdminTable(el, adminRoute, nice);
+    if(adminRoute==='businesses' && adminBiz){ if(title) title.textContent='Business'; await renderAdminBusinessDetail(el, adminBiz); }
+    else if(adminRoute==='dashboard') await renderAdminDashboard(el);
+    else if(adminRoute==='partner_apps') await renderAdminPartnerApps(el);
+    else if(adminRoute==='locations') await renderAdminLocations(el);
+    else if(adminRoute==='notifications') await renderAdminNotifications(el);
+    else if(adminRoute==='settings') await renderAdminSettings(el);
+    else if(['businesses','users','categories','products','services','reviews','orders','news','events','offers','workers','drivers','local_info','subscription_plans','leads','advertisements'].includes(adminRoute)) await renderAdminTable(el, adminRoute, nice);
     // placeholders
-    el.innerHTML = adminPlaceholder(nice);
-  }catch(e){ el.innerHTML = errorState(e.message); }
+    else el.innerHTML = adminPlaceholder(nice);
+    wide().forEach((x,i)=>{ if(left[i]) x.scrollLeft=left[i]; });
+  }catch(e){ if(e===AD_STALE || el._n!==n) return; if(nav){ adShown=''; el.innerHTML = errorState(e.message); } else toast(e.message); }
 }
 
 let paFilter='pending', paPage=1, paQ='';
 async function renderAdminPartnerApps(el){
-  const d = await api(`/admin/partner-applications?status=${paFilter}&page=${paPage}&q=${encodeURIComponent(paQ)}`);
+  const d = await adGet(`/admin/partner-applications?status=${paFilter}&page=${paPage}&q=${encodeURIComponent(paQ)}`, el);
   d.rows.forEach(r=>{ paRows[r.id]=r; });
   const C=d.counts||{};
   const tone=(s)=>/approv/.test(s)?'open':/pending/.test(s)?'warn':'closed';
@@ -3154,9 +3187,18 @@ async function refreshAdminBell(){
     if(refreshAdminBell._last!=null && d.unread>refreshAdminBell._last) toast('New partner registration');
     refreshAdminBell._last=d.unread; b._data=d; }catch(e){}
 }
+// Every 5 seconds, only while the tab is visible: has anything changed? If so, refresh what is on screen.
+async function adPulse(){
+  if(!document.getElementById('adBell')){ clearInterval(_bellTimer); _bellTimer=null; return; }
+  if(document.hidden || adPulse._on) return; adPulse._on=1;
+  try{ const { v }=await api('/admin/pulse'), old=adPulse._v; adPulse._v=v;
+    if(old!=null && v!==old){ adminOptions=null; refreshAdminBell(); adRefresh(); } else if(adPending) adRefresh();
+  }catch(e){} finally{ adPulse._on=0; }
+}
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden && _bellTimer) adPulse(); });
 function wireAdminBell(){
   const b=document.getElementById('adBell'); if(!b) return;
-  refreshAdminBell._last=null; refreshAdminBell(); clearInterval(_bellTimer); _bellTimer=setInterval(refreshAdminBell,30000);
+  refreshAdminBell._last=null; refreshAdminBell(); adPulse._v=null; clearInterval(_bellTimer); _bellTimer=setInterval(adPulse,5000);
   b.onclick=async(e)=>{ e.stopPropagation(); let p=document.getElementById('adBellP'); if(p){ p.remove(); return; }
     await refreshAdminBell(); const d=b._data||{items:[],unread:0,pending:0};
     p=document.createElement('div'); p.id='adBellP'; p.className='ad-bellp'; p.setAttribute('role','dialog'); p.setAttribute('aria-label','Notifications');
@@ -3172,7 +3214,7 @@ function wireAdminBell(){
   };
 }
 async function renderAdminLocations(el){
-  const { areas, googleEnabled } = await api('/admin/areas');
+  const { areas, googleEnabled } = await adGet('/admin/areas', el);
   const banner = googleEnabled
     ? `<div class="ai-bubble" style="margin-bottom:14px">Google Places is connected. Click <b>Import from Google</b> on any area to fetch real shops (restaurants, groceries, pharmacies, salons and more) live into that area.</div>`
     : `<div class="ai-bubble" style="margin-bottom:14px;background:var(--warning-bg);border-color:var(--warning)">To pull <b>real shops live from Google</b>, add a <code>GOOGLE_PLACES_API_KEY</code> environment variable (Render → your service → Environment) and redeploy. The import buttons below then populate each area automatically — no manual entry.</div>`;
@@ -3193,7 +3235,7 @@ async function renderAdminLocations(el){
 
 function fmtWhen(s){ if(!s) return ''; const d=new Date(String(s).replace(' ','T')+(String(s).includes('T')||String(s).includes('Z')?'':'Z')); return isNaN(d)?String(s):d.toLocaleString('en-IN',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}); }
 async function renderAdminNotifications(el){
-  const [data, opts] = await Promise.all([ api('/admin/notifications'), getAdminOptions() ]);
+  const n = el._n, [data, opts] = await Promise.all([ api('/admin/notifications'), getAdminOptions() ]); if(el._n!==n) throw AD_STALE;
   const areaOpts = (opts.areas||[]).map(a=>`<option value="${a.id}">${esc(a.name)}${a.panchayath?` (${esc(a.panchayath)})`:''}</option>`).join('');
   el.innerHTML = `<div style="display:grid;grid-template-columns:minmax(0,420px) 1fr;gap:16px;align-items:start">
     <div class="panel"><div class="ph"><h3>Compose broadcast</h3></div>
@@ -3257,7 +3299,7 @@ const SETTINGS_SCHEMA = [
   ]],
 ];
 async function renderAdminSettings(el){
-  const s = await api('/admin/settings');
+  const n = el._n, s = await api('/admin/settings'); if(el._n!==n) throw AD_STALE;
   const langO=[['en','English'],['ml','Malayalam']];
   const fieldFor=(k,label,type)=>{
     const v = s[k];
@@ -3295,7 +3337,7 @@ function adminPlaceholder(name){
 }
 
 async function renderAdminDashboard(el){
-  const d = await api('/admin/overview');
+  const d = await adGet('/admin/overview', el);
   const S=d.stats;
   const card=(lab,val,emoji,tone)=>`<div class="kpi"><div class="kpi-top"><span>${lab}</span><i class="kic">${gi(emoji)}</i></div><b class="tabnums">${val}</b><svg class="spark" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"><path d="M0 24 C15 20 22 26 36 18 S58 8 72 14 S98 4 120 8 L120 30 L0 30Z" class="sa"/><path d="M0 24 C15 20 22 26 36 18 S58 8 72 14 S98 4 120 8" class="sl"/></svg></div>`;
   const donutColors=['#0EA5A4','#F97362','#6366F1','#F59E0B','#EC4899','#0EA5E9','#22C55E','#8B5CF6'];
@@ -3329,14 +3371,15 @@ async function renderAdminDashboard(el){
       ${d.topRated.map(b=>`<tr><td><b>${esc(b.name)}</b></td><td>${stars(b.rating)}</td><td class="tabnums">${b.review_count}</td></tr>`).join('')}
       </tbody></table></div>`;
   // approvals queue
-  const setSt=async(ids,st)=>{ try{ for(const id of ids) await api(`/admin/businesses/${id}/status`,{method:'POST',body:{status:st}}); toast(`${ids.length} business${ids.length>1?'es':''} ${st}`); renderAdminRoute(); }catch(e){ toast(e.message); } };
+  const setSt=async(ids,st)=>{ try{ await Promise.all(ids.map(id=>api(`/admin/businesses/${id}/status`,{method:'POST',body:{status:st}}))); el.querySelectorAll('#apq input:checked').forEach(c=>c.checked=false); toast(`${ids.length} business${ids.length>1?'es':''} ${st}`); renderAdminRoute(); }catch(e){ toast(e.message); } };
   el.querySelectorAll('[data-apst]').forEach(b=>b.onclick=()=>setSt([b.closest('[data-apid]').dataset.apid], b.dataset.apst));
   const apAll=$('#apAll'); if(apAll) apAll.onchange=()=>el.querySelectorAll('#apq .ad-ap input').forEach(c=>c.checked=apAll.checked);
   el.querySelectorAll('[data-bulk]').forEach(b=>b.onclick=()=>{ const ids=[...el.querySelectorAll('#apq .ad-ap input:checked')].map(c=>c.value); if(!ids.length) return toast('Select at least one'); setSt(ids,b.dataset.bulk); });
   // funnel
+  if(renderAdminDashboard.funnel) $('#funnel').innerHTML=renderAdminDashboard.funnel;
   api('/admin/funnel').then(f=>{ const draw=(steps)=>{ const top=Math.max(1,steps[0].sessions); return steps.map((x,i)=>{ const pct=Math.round(x.sessions/top*100); const drop=i?Math.round(100-(x.sessions/Math.max(1,steps[i-1].sessions))*100):0;
       return `<div class="ad-fs"><span>${esc(x.label)}</span><div class="ad-fb"><i style="width:${Math.max(2,pct)}%"></i></div><b>${x.sessions}</b>${i&&steps[i-1].sessions?`<em>${drop>0?'−'+drop+'%':'—'}</em>`:'<em></em>'}</div>`; }).join(''); };
-    const fn=$('#funnel'); if(fn) fn.innerHTML = draw(f.shopping) + `<div class="ad-fsep">Ask Local Link</div>` + draw(f.ask) + `<p class="muted" style="font-size:11.5px;margin-top:8px">Counts unique app sessions. Fills in as people use the customer app.</p>`; }).catch(()=>{ const fn=$('#funnel'); if(fn) fn.innerHTML='<p class="muted">Funnel unavailable.</p>'; });
+    const fn=$('#funnel'); if(fn) fn.innerHTML = draw(f.shopping) + `<div class="ad-fsep">Ask Local Link</div>` + draw(f.ask) + `<p class="muted" style="font-size:11.5px;margin-top:8px">Counts unique app sessions. Fills in as people use the customer app.</p>`; if(fn) renderAdminDashboard.funnel=fn.innerHTML; }).catch(()=>{ const fn=$('#funnel'); if(fn&&!renderAdminDashboard.funnel) fn.innerHTML='<p class="muted">Funnel unavailable.</p>'; });
   // donut
   const total=d.byCategory.reduce((s,x)=>s+x.value,0)||1; let acc=0; const R=54,C=2*Math.PI*R;
   const segs=d.byCategory.map((x,i)=>{ const frac=x.value/total; const dash=frac*C; const seg=`<circle cx="70" cy="70" r="${R}" fill="none" stroke="${donutColors[i%donutColors.length]}" stroke-width="20" stroke-dasharray="${dash} ${C-dash}" stroke-dashoffset="${-acc*C}" transform="rotate(-90 70 70)"/>`; acc+=frac; return seg; }).join('');
@@ -3480,7 +3523,7 @@ async function openAdminForm(entity, id, prefill){
 }
 
 async function renderAdminTable(el, name, nice){
-  const rows = await api('/admin/table/'+name);
+  const rows = await adGet('/admin/table/'+name, el);
   const data = Array.isArray(rows)?rows:(rows||[]);
   const cols = data.length? Object.keys(data[0]).filter(k=>k!=='id') : [];
   const canApprove = name==='businesses'; const canModerate=name==='reviews'; const canCat=name==='categories';
@@ -3524,7 +3567,7 @@ async function renderAdminTable(el, name, nice){
 }
 
 async function renderAdminBusinessDetail(el, id){
-  const d = await api(`/admin/businesses/${id}/full`);
+  const d = await adGet(`/admin/businesses/${id}/full`, el);
   const b = d.business;
   const money2 = (n)=>'₹'+Number(n||0).toLocaleString('en-IN');
   const statusTone = /approv/.test(b.status)?'open':/pending/.test(b.status)?'warn':'closed';
@@ -3606,12 +3649,17 @@ window.addEventListener('popstate', (e) => {
   if(nav[state.view] && nav[state.view].length>1){ nav[state.view].pop(); routeRender(); return; }
   const v=viewFromPath(); if(v!==state.view){ state.view=v; renderShell(); } });
 
+let refReady = null;
 async function boot(){
   try{
-    const [_, ai] = await Promise.all([loadRef(), api('/ai-status').catch(()=>({openai:false}))]);
-    state.aiStatus = ai; setTimeout(()=>{ llVoice.prefetch(llGreet('ml'),'ml'); llVoice.prefetch(llGreet('en'),'en'); },300);
     state.view = viewFromPath();
+    const aiReady = api('/ai-status').catch(()=>({openai:false})).then(ai=>{ state.aiStatus = ai; });
+    refReady = loadRef();
+    // Admin uses neither the customer catalogue nor the voice assistant, so it must not wait for them.
+    if(state.view==='admin'){ refReady.catch(()=>{}); renderShell(); return; }
+    await Promise.all([refReady, aiReady]);
     renderShell();
+    if(state.view==='customer') setTimeout(()=>{ llVoice.prefetch(llGreet('ml'),'ml'); llVoice.prefetch(llGreet('en'),'en'); },300);
   }catch(e){
     $('#stage').innerHTML = `<div style="padding:40px;text-align:center"><h3>Couldn't reach the server</h3><p class="muted">${esc(e.message)}</p></div>`;
   }

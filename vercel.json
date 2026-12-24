@@ -1,7 +1,41 @@
 {
-  "regions": ["bom1"],
-  "rewrites": [{ "source": "/(.*)", "destination": "/api" }],
+  "regions": [
+    "bom1"
+  ],
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/api"
+    }
+  ],
   "functions": {
-    "api/index.js": { "includeFiles": "{public/**,src/**,brand/**}", "maxDuration": 60 }
-  }
+    "api/index.js": {
+      "includeFiles": "{public/**,src/**,brand/**}",
+      "maxDuration": 60
+    }
+  },
+  "redirects": [
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "admin.locallink.shop"
+        }
+      ],
+      "destination": "/admin",
+      "permanent": false
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "partner.locallink.shop"
+        }
+      ],
+      "destination": "/partner",
+      "permanent": false
+    }
+  ]
 }
