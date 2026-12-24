@@ -1,14 +1,14 @@
-// End-to-end test of starting on MongoDB without Turso (ADMIN_PASSWORD set). Needs a throwaway replica set:
+// End-to-end test of starting on MongoDB without Turso (the default). Needs a throwaway replica set:
 //   TEST_MONGODB_URI="mongodb://127.0.0.1:27099/?directConnection=true" node tests/mongo-fresh.test.mjs
 import { spawn } from 'child_process';
-import path from 'path'; import assert from 'assert'; import jwt from 'jsonwebtoken'; import { MongoClient } from 'mongodb';
+import path from 'path'; import crypto from 'crypto'; import assert from 'assert'; import jwt from 'jsonwebtoken'; import { MongoClient } from 'mongodb';
 const URI = process.env.TEST_MONGODB_URI; if (!URI) { console.error('Set TEST_MONGODB_URI'); process.exit(1); }
 if (/mongodb\.net/.test(URI)) { console.error('Refusing to run against Atlas'); process.exit(1); }
-const ROOT = path.resolve(import.meta.dirname, '..'), DB = 'll_fresh_' + Date.now(), procs = [], PW = 'a-long-test-passphrase';
+const ROOT = path.resolve(import.meta.dirname, '..'), DB = 'll_fresh_' + Date.now(), procs = [], PW = 'kerala-shop-29', CODE = 'test-code';
 let pass = 0; const ok = (n, c, x = '') => { assert(c, n + ' ' + x); pass++; console.log('  ✓', n); };
 const cli = new MongoClient(URI); await cli.connect(); const M = cli.db(DB);
 const start = async (port, env = {}) => {
-  const p = spawn('node', ['server.js'], { cwd: ROOT, env: { ...process.env, PORT: port, JWT_SECRET: 'test', MONGODB_URI: URI, MONGODB_DB: DB, TURSO_DATABASE_URL: 'file:/nowhere/blocked.db', GOOGLE_API_KEY: '', COPY_RETRY_MS: '600000', ...env } });
+  const p = spawn('node', ['server.js'], { cwd: ROOT, env: { ...process.env, PORT: port, JWT_SECRET: 'test', MONGODB_URI: URI, MONGODB_DB: DB, TURSO_DATABASE_URL: 'file:/nowhere/blocked.db', GOOGLE_API_KEY: '', ADMIN_PASSWORD: '', ADMIN_SETUP_SHA256: crypto.createHash('sha256').update('test-code').digest('hex'), COPY_RETRY_MS: '600000', ...env } });
   procs.push(p); p.log = ''; p.stdout.on('data', d => p.log += d); p.stderr.on('data', d => p.log += d);
   for (let i = 0; i < 80; i++) { if (/running on/.test(p.log)) return p; await new Promise(r => setTimeout(r, 100)); }
   throw new Error('server did not start: ' + p.log);
@@ -19,13 +19,12 @@ const call = async (port, method, url, body, token) => {
 };
 const login = (port, identifier, password) => call(port, 'POST', '/api/auth/login', { identifier, password });
 try {
-  // exactly like production today: a server without the setting has been waiting for Turso
-  let a = await start(4201); let r = await call(4201, 'GET', '/api/businesses'); assert.equal(r.mode, 'view-only');
+  // exactly like production today: the previous version has been waiting for Turso
+  let a = await start(4201, { COPY_FROM_TURSO: '1' }); let r = await call(4201, 'GET', '/api/businesses'); assert.equal(r.mode, 'view-only');
   assert.equal((await call(4201, 'GET', '/api/health')).body.migration.state, 'waiting'); a.kill();
-  a = await start(4201, { ADMIN_PASSWORD: 'short' }); r = await call(4201, 'GET', '/api/businesses'); ok('a short admin password does not open the site', r.mode === 'view-only'); a.kill();
   await M.collection('users').insertOne({ _id: 77, id: 77, name: 'half-copied' });
 
-  const E = { ADMIN_PASSWORD: PW }; await Promise.all([start(4202, E), start(4203, E)]);
+  await Promise.all([start(4202), start(4203)]);
   const rs = await Promise.all([1, 2, 3, 4, 5, 6].map(i => call(4202 + i % 2, 'GET', '/api/businesses')));
   ok('two servers start together and show the 29 shops', rs.every(x => x.status === 200 && x.mode === null && x.body.length === 29), JSON.stringify(rs.map(x => [x.status, x.mode])));
   let h = (await call(4202, 'GET', '/api/health')).body; ok('health is ok and says fresh', h.ok && h.migration.state === 'fresh');
@@ -36,7 +35,13 @@ try {
   ok('old public demo logins are refused', true);
   for (const id of [1, 2, 3, 4, 77]) assert.equal((await call(4202, 'GET', '/api/admin/overview', null, jwt.sign({ id, role: 'super_admin' }, 'test'))).status, 401);
   ok('sign-ins saved from the old site are refused', true);
-  r = await login(4203, 'admin@locallink.app', PW); const A = r.body.token; ok('admin signs in with the new password', r.status === 200 && r.body.user.password_hash === undefined);
+  const setup = (port, code, password) => call(port, 'POST', '/api/auth/admin-setup', { code, password });
+  for (const c of ['', undefined, 'wrong']) assert.equal((await setup(4202, c, PW)).status, 403);
+  for (const p of ['short', 'password1', 'LocalLink2026']) assert.equal((await setup(4202, CODE, p)).status, 400, p);
+  ok('setup needs the private code and a sensible password', true);
+  const two = await Promise.all([setup(4202, CODE, PW), setup(4203, CODE, 'someone-elses-choice')]); ok('the setup code works exactly once', two.filter(x => x.status === 200).length === 1 && two.filter(x => x.status === 410).length === 1, JSON.stringify(two));
+  const PW1 = two[0].status === 200 ? PW : 'someone-elses-choice';
+  r = await login(4203, 'admin@locallink.app', PW1); const A = r.body.token; ok('admin signs in with the chosen password', r.status === 200 && r.body.user.password_hash === undefined);
   for (const u of ['overview', 'areas', 'options', 'funnel', 'notifications', 'inbox', 'search?q=ra', 'partner-applications?status=all', 'table/businesses', 'table/leads', 'table/users', 'table/products', 'table/advertisements', 'businesses/1/full']) assert.equal((await call(4202, 'GET', '/api/admin/' + u, null, A)).status, 200, u);
   ok('every admin screen loads', true);
 
@@ -60,8 +65,8 @@ try {
   procs.forEach(p => p.kill()); await new Promise(r => setTimeout(r, 400));
   await start(4204, { ADMIN_PASSWORD: 'another-long-passphrase' });
   ok('everything is still there after a restart', (await call(4204, 'GET', '/api/businesses')).body.length === 30 && (await login(4204, reg.phone, reg.pin)).status === 200);
-  ok('changing the setting changes the admin password', (await login(4204, 'admin@locallink.app', PW)).status === 401 && (await login(4204, 'admin@locallink.app', 'another-long-passphrase')).status === 200);
-  await start(4205, { TURSO_DATABASE_URL: '' }); r = await call(4205, 'GET', '/api/businesses'); ok('removing both settings later keeps the site open', r.mode === null && r.body.length === 30);
+  ok('a lost admin password can be replaced from the server settings', (await login(4204, 'admin@locallink.app', PW1)).status === 401 && (await login(4204, 'admin@locallink.app', 'another-long-passphrase')).status === 200);
+  await start(4205, { TURSO_DATABASE_URL: '' }); r = await call(4205, 'GET', '/api/businesses'); ok('removing the Turso settings later keeps the site open', r.mode === null && r.body.length === 30);
   ok('and does not open an admin login', (await login(4205, 'admin@locallink.app', '')).status === 401 && (await login(4205, 'admin@locallink.app', 'password')).status === 401);
   ok('Turso was never contacted by the new servers', !procs.slice(2).some(p => /Turso not finished|failed to pull/.test(p.log)));
   console.log(`\nAll ${pass} checks passed`);

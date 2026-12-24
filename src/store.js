@@ -18,8 +18,8 @@
 // First start: rows are copied from Turso (TURSO_DATABASE_URL + TURSO_AUTH_TOKEN), read
 // back and compared one by one. The app opens only if every row matches. Turso is only
 // ever read. See docs/MONGODB.md.
-// With ADMIN_PASSWORD set the app does not wait for Turso: it starts on MongoDB with the original
-// catalogue, and new records get ids from ID_FLOOR up, so old Turso rows can be added later.
+// By default the app does not wait for Turso: it starts on MongoDB with the original catalogue.
+// (COPY_FROM_TURSO=1 brings back the wait-and-copy start described above.) New records get ids from ID_FLOOR up, so old Turso rows can be added later.
 // ---------------------------------------------------------------------------
 import { MongoClient, Binary } from 'mongodb';
 import crypto from 'crypto';
@@ -28,7 +28,7 @@ import os from 'os';
 import path from 'path';
 import Database from 'libsql';
 import { db, MONGO, initSchema, loadViewOnlyCatalogue } from './db.js';
-import { ADMIN_EMAIL, ADMIN_READY } from './auth.js';
+import { ADMIN_EMAIL, FROM_TURSO } from './auth.js';
 
 const LOCK_MS = 8000;                  // a crashed instance frees the lock after this long
 const LOCK_WAIT_MS = 12000;            // how long a write queues before giving up
@@ -314,7 +314,7 @@ export async function funnelRows(days) {
 const RETRY_MS = Number(process.env.COPY_RETRY_MS || 120000); // ask Turso at most this often, across all instances
 let _lastTry = 0, _lastError = null;
 async function setup(m) {
-  if (ADMIN_READY) return freshSetup(m);
+  if (!FROM_TURSO) return freshSetup(m);
   if (_lastError && Date.now() - _lastTry < RETRY_MS / 4) throw _lastError;
   const last = await m.collection('_meta').findOne({ _id: 'migration' });
   if (last && last.state === 'waiting' && Date.now() - last.at.getTime() < RETRY_MS) throw new StoreError('waiting for Turso', 'SETUP');
@@ -341,7 +341,7 @@ async function freshSetup(m) {
     const st = await m.collection('_meta').findOne({ _id: 'state' });
     if (st && st.ready) return; // another instance finished it
     // Original shops from the code. No demo logins, orders, chats or leads; the shops have no owner until
-    // an admin links one. The only account is the administrator, whose password is ADMIN_PASSWORD.
+    // an admin links one. The only account is the administrator, who chooses a password on /admin-setup.html.
     loadViewOnlyCatalogue();
     const rows = {};
     for (const t of Object.keys(TABLES)) rows[t] = db.prepare(`SELECT * FROM ${qi(t)}`).all().map(({ _metadata, ...r }) => ({ _id: r[TABLES[t].pk], ...r }));

@@ -1,7 +1,7 @@
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
-import { db } from './db.js';
+import { db, MONGO } from './db.js';
 
 const SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
 
@@ -19,13 +19,28 @@ export function publicUser(u) {
   return rest;
 }
 
-// The administrator's password comes from the ADMIN_PASSWORD setting on the server, never from the code:
-// this repository is public. To change it, change the setting and redeploy.
+// Administrator sign-in. This repository is public, so no password is ever kept in the code. The admin
+// chooses one on /admin-setup.html with a one-time code; only the code's fingerprint is here, and it stops
+// working once a password is set. If the password is lost, set ADMIN_PASSWORD (12+ characters) on the
+// server and redeploy: it then replaces the chosen one.
 export const ADMIN_EMAIL = String(process.env.ADMIN_EMAIL || 'admin@locallink.app').trim().toLowerCase();
+export const FROM_TURSO = process.env.COPY_FROM_TURSO === '1';
+const SETUP_CODE_SHA256 = process.env.ADMIN_SETUP_SHA256 || '6324d68e5fcaafec9390e9d6ce294adff8bad6dd35c06f250e606d2f5c1d0f46';
 const ADMIN_PASSWORD = String(process.env.ADMIN_PASSWORD || '').trim();
-export const ADMIN_READY = ADMIN_PASSWORD.length >= 12;
 const isAdmin = (u) => u.role === 'admin' || u.role === 'super_admin';
-const sha = (v) => crypto.createHash('sha256').update(v).digest();
+const sha = (v) => crypto.createHash('sha256').update(String(v)).digest();
+
+export function adminSetup(code, password) {
+  const fail = (status, error) => ({ status, error });
+  if (!MONGO || FROM_TURSO || !crypto.timingSafeEqual(sha(code || ''), Buffer.from(SETUP_CODE_SHA256, 'hex'))) return fail(403, 'This setup link is not valid.');
+  const admin = db.prepare("SELECT * FROM users WHERE email=? AND role='super_admin'").get(ADMIN_EMAIL);
+  if (!admin || admin.password_hash) return fail(410, 'The admin password has already been set. Please sign in.');
+  const pw = String(password || '');
+  if (pw.length < 8 || pw.length > 72) return fail(400, 'Use 8 to 72 characters.');
+  if (/^(password|admin|locallink|local link|12345678)\d*$/i.test(pw)) return fail(400, 'That password is too easy to guess. Please choose another.');
+  db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(bcrypt.hashSync(pw, 10), admin.id);
+  return { status: 200, email: ADMIN_EMAIL };
+}
 
 export function login(identifier, password) {
   const id = String(identifier || '').trim();
@@ -34,9 +49,9 @@ export function login(identifier, password) {
   const forms = /^\d{10}$/.test(digits) ? [id, digits, '+91' + digits, '91' + digits] : [id];
   const user = db.prepare(`SELECT * FROM users WHERE email = ? OR phone IN (${forms.map(() => '?').join(',')})`).get(id.toLowerCase(), ...forms);
   if (!user) return null;
-  if (ADMIN_READY && isAdmin(user)) {
-    if (user.email === ADMIN_EMAIL) return crypto.timingSafeEqual(sha(String(password || '').trim()), sha(ADMIN_PASSWORD)) ? user : null;
-    if (password === 'password') return null; // the old demo password is public
+  if (isAdmin(user)) {
+    if (ADMIN_PASSWORD.length >= 12 && user.email === ADMIN_EMAIL) return crypto.timingSafeEqual(sha(String(password || '').trim()), sha(ADMIN_PASSWORD)) ? user : null;
+    if (MONGO && !FROM_TURSO && password === 'password') return null; // the old demo password is public
   }
   if (!bcrypt.compareSync(String(password || ''), user.password_hash || '')) return null;
   return user;

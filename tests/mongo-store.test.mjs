@@ -11,7 +11,7 @@ const FILE = path.join(dir, 'source.db'), procs = [];
 let pass = 0; const ok = (name, c, extra = '') => { assert(c, name + ' ' + extra); pass++; console.log('  ✓', name); };
 const cli = new MongoClient(URI); await cli.connect(); const M = cli.db(DB);
 const start = async (port, env = {}) => {
-  const e = { ...process.env, PORT: port, JWT_SECRET: 'test', MONGODB_URI: URI, MONGODB_DB: DB, TURSO_DATABASE_URL: 'file:' + FILE, GOOGLE_API_KEY: '', COPY_RETRY_MS: '1000', ...env };
+  const e = { ...process.env, PORT: port, JWT_SECRET: 'test', MONGODB_URI: URI, MONGODB_DB: DB, TURSO_DATABASE_URL: 'file:' + FILE, GOOGLE_API_KEY: '', COPY_RETRY_MS: '1000', COPY_FROM_TURSO: '1', ...env };
   const p = spawn('node', ['server.js'], { cwd: ROOT, env: e }); procs.push(p); p.log = '';
   p.stdout.on('data', d => p.log += d); p.stderr.on('data', d => p.log += d);
   for (let i = 0; i < 80; i++) { if (/running on/.test(p.log)) return p; await new Promise(r => setTimeout(r, 100)); }

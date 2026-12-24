@@ -15,17 +15,17 @@ MongoDB is the permanent store when `MONGODB_URI` is set. Without it, the app be
 
 Until the copy is verified the site is **view-only**: visitors can browse the original shops kept in the code (in memory only), with a notice, while sign-in, orders, registration and admin are paused. Nothing is saved in that time, so nothing can be lost or mixed up. The app asks Turso again every two minutes and switches to the real data by itself.
 
-## Start without Turso
+## Start without Turso (the default)
 
-Set `ADMIN_PASSWORD` (12 characters or more, Production, Sensitive) in Vercel and redeploy. On the first request the app opens fully on MongoDB with:
+On the first request the app opens fully on MongoDB with:
 
 - the original catalogue from the code, without owners (an admin can link one),
-- one account: the administrator, `admin@locallink.app` (or `ADMIN_EMAIL`) with `ADMIN_PASSWORD`. To change the password, change the setting and redeploy,
+- one account: the administrator, `admin@locallink.app` (or `ADMIN_EMAIL`). The password is chosen once at `/admin-setup.html` with a private one-time code. If it is lost, set `ADMIN_PASSWORD` (12+ characters, Production, Sensitive) and redeploy,
 - no demo logins, orders, chats or leads.
 
-Turso is not contacted, and the automatic copy above no longer runs. **Do not delete the Turso database:** earlier registrations, logins and orders exist only there. New records get ids from 1,000,001 up, so the old rows can be added later under their own ids. That needs a separate import, which must also decide what to do when a phone number exists in both.
+Turso is not contacted. **Do not delete the Turso database:** earlier registrations, logins and orders exist only there. New records get ids from 1,000,001 up, so the old rows can be added later under their own ids. That needs a separate import, which must also decide what to do when a phone number exists in both.
 
-`/api/health` shows `"migration": {"state": "fresh"}`. Without `ADMIN_PASSWORD`, nothing in this section applies.
+`/api/health` shows `"migration": {"state": "fresh"}`. The switch-over steps above apply only with `COPY_FROM_TURSO=1`.
 
 ## What is guaranteed
 

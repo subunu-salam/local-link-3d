@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">
+<title>Choose the admin password · Local Link</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:420px;margin:48px auto;padding:0 20px;color:#12332f;background:#fff}h1{font-size:22px;margin:0 0 8px}label{display:block;margin:18px 0 6px;font-weight:600}input{box-sizing:border-box;width:100%;min-height:48px;padding:10px 14px;font-size:16px;color:#12332f;background:#fff;border:1px solid #8fa9a5;border-radius:12px}button,.go{display:inline-block;box-sizing:border-box;margin-top:22px;background:#0B5A55;color:#fff;border:0;border-radius:12px;padding:12px 20px;font-size:16px;min-height:48px;cursor:pointer;text-decoration:none}button:disabled{opacity:.6}#msg{min-height:24px;margin-top:16px}.bad{color:#a3261b}small{color:#4d6663}</style></head>
+<body><h1>Choose the admin password</h1><p>You will sign in as <b>admin@locallink.app</b>. This page works once.</p>
+<form id="f"><input type="text" name="username" autocomplete="username" value="admin@locallink.app" hidden>
+<label for="p1">New password</label><input id="p1" type="password" autocomplete="new-password" minlength="8" maxlength="72" required><small>At least 8 characters.</small>
+<label for="p2">Type it again</label><input id="p2" type="password" autocomplete="new-password" maxlength="72" required>
+<button id="b">Save password</button></form><p id="msg" role="status"></p>
+<script>
+const $=id=>document.getElementById(id), code=location.hash.slice(1);
+const say=(t,bad)=>{ $('msg').textContent=t; $('msg').className=bad?'bad':''; };
+if(!code){ say('This link is incomplete. Please open the full setup link.',true); $('b').disabled=true; }
+$('f').onsubmit=async e=>{ e.preventDefault();
+  if($('p1').value!==$('p2').value) return say('The two passwords do not match.',true);
+  $('b').disabled=true; say('Saving…');
+  try{ const r=await fetch('/api/auth/admin-setup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code,password:$('p1').value})}), d=await r.json();
+    if(!r.ok){ $('b').disabled=false; return say(d.error||'Could not save. Please try again.',true); }
+    history.replaceState(null,'',location.pathname); $('f').remove(); say('Password saved. ');
+    const a=document.createElement('a'); a.className='go'; a.href=location.hostname.endsWith('locallink.shop')?'https://admin.locallink.shop/':'/admin'; a.textContent='Go to admin sign-in'; document.body.append(a);
+  }catch(err){ $('b').disabled=false; say('Could not reach the site. Please try again.',true); } };
+</script></body></html>
