@@ -4,7 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { db, seed, MONGO, PERSISTENT, freshDb, syncDb } from './src/db.js';
-import { storeMiddleware, storeHealth, photo, trackEvent, funnelRows } from './src/store.js';
+import { storeMiddleware, storeHealth, photo, trackEvent, funnelRows, storeVersion, warmStore } from './src/store.js';
 import { geminiKey, speak as speakText, transcribe, voiceModels } from './src/voice.js';
 import { login, signToken, publicUser, attachUser, requireAuth, requireRole, adminSetup } from './src/auth.js';
 import { ask } from './src/assistant.js';
@@ -935,6 +935,8 @@ app.post('/api/partner/leads/:id/claim', partnerOnly, (req, res) => {
 
 /* ---------------- admin ---------------- */
 const adminOnly = requireRole('admin');
+// a number that changes whenever any saved data changes, so the admin app can refresh itself cheaply
+app.get('/api/admin/pulse', adminOnly, (_req, res) => res.json({ v: MONGO ? storeVersion() : db.prepare('SELECT total_changes() c').get().c }));
 app.get('/api/admin/overview', adminOnly, (_req, res) => {
   const one = (q) => db.prepare(q).get().c;
   const stats = {
@@ -1350,10 +1352,13 @@ function renderIndexFor(reqPath) {
 }
 app.get('*', (req, res) => {
   if (req.path.startsWith('/api/')) return res.status(404).json({ error: 'Not found' });
+  if (process.env.VERCEL) res.set({ 'Cache-Control': 'public, max-age=0, must-revalidate', 'Vercel-CDN-Cache-Control': 'public, s-maxage=3600' }); // same page for everyone; a new deploy clears it
   res.type('html').send(renderIndexFor(req.path));
 });
 
 const PORT = process.env.PORT || 3000;
+// a new instance connects and loads its data straight away, not when the first person is already waiting
+if (process.env.VERCEL) warmStore();
 // On Vercel the app runs as a serverless function, so it is exported instead of listening.
 if (!process.env.VERCEL) app.listen(PORT, () => console.log(`🌿 Local Link running on http://localhost:${PORT}`));
 

@@ -50,8 +50,11 @@ try {
   r = await call(4202, 'POST', '/api/partner/register', reg); ok('a shop registers', r.status === 200, JSON.stringify(r.body));
   const bid = r.body.business_id, PT = r.body.token; ok('its id is clear of the old ids', bid === 1000001 && r.body.user.id === 1000002, bid + '/' + r.body.user.id);
   ok('not public before approval', !(await call(4203, 'GET', '/api/businesses')).body.some(b => b.id === bid));
+  const v = async (port) => (await call(port, 'GET', '/api/admin/pulse', null, A)).body.v, v0 = await v(4202);
+  ok('both servers report the same change number', v0 > 0 && v0 === await v(4203) && (await call(4202, 'GET', '/api/admin/pulse')).status === 401);
   const inbox = (await call(4203, 'GET', '/api/admin/inbox', null, A)).body; ok('admin is notified', inbox.unread === 1 && inbox.pending === 1);
   assert.equal((await call(4203, 'POST', `/api/admin/partner-applications/${bid}/decision`, { status: 'approved' }, A)).status, 200);
+  ok('it moves when something is saved', await v(4202) > v0);
   ok('approved shop is visible to customers', (await call(4202, 'GET', '/api/businesses')).body.some(b => b.id === bid));
   ok('partner signs in with the PIN', (await login(4203, reg.phone, reg.pin)).status === 200);
   r = await call(4203, 'POST', '/api/partner/products', { business_id: bid, name: 'Test item', price: 50, unit: 'piece' }, PT); ok('partner adds a product', r.status === 200, JSON.stringify(r.body));

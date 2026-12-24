@@ -51,7 +51,7 @@ async function mongo() {
   if (_client) return _client.db(process.env.MONGODB_DB || 'locallink');
   _connecting ??= (async () => {
     const c = new MongoClient(process.env.MONGODB_URI, {
-      maxPoolSize: 5, maxIdleTimeMS: 60000, serverSelectionTimeoutMS: 8000,
+      maxPoolSize: 10, maxIdleTimeMS: 60000, serverSelectionTimeoutMS: 8000,
       retryWrites: true, w: 'majority', readPreference: 'primary',
     });
     await c.connect(); _client = c;
@@ -144,6 +144,9 @@ export async function refresh({ fresh = false } = {}) {
   _pulling ??= pull().finally(() => { _pulling = null; });
   return _pulling;
 }
+
+export const storeVersion = () => localSeq;
+export function warmStore() { if (MONGO) refresh().catch(() => {}); } // a failure is reported by the first real request
 
 /* ---------------- database-wide write lock ---------------- */
 async function lock(m, waitMs) {
